@@ -43,6 +43,7 @@ const SHEET_CAUSES = {
   'not-a-base': /is no base/,
   'half-a-pair': /index but no/,
   'no-donor': /has indices but no donor/,
+  'renamed-column': /The column 'case' is called 'donor' since immunediscover 0\.18\.0/,
   'blank-beside': /which differ only in blanks before or after the name/,
   'same-pair': /have the same pair of indices/,
   'not-told-apart': /cannot be told apart: a read that carries/,
@@ -102,7 +103,7 @@ test('an index sheet gives the wells of the shared cases', async (t) => {
     await t.test(name, async () => {
       if (expected.refused) return refusedFor(readSheet(new Blob([bytes])), SheetRefused, SHEET_CAUSES, one);
       const rows = await readSheet(new Blob([bytes]));
-      const wells = rows.map((row, at) => ({ well: at + 1, forward_index: row.forward, reverse_index: row.reverse, case: row.donor }));
+      const wells = rows.map((row, at) => ({ well: at + 1, forward_index: row.forward, reverse_index: row.reverse, donor: row.donor }));
       assert.deepEqual(wells, expected.wells, `${name}: ${expected.about}`);
     });
   }
@@ -114,7 +115,7 @@ test('the sheet the page offers to fill in is one of the shared cases', async ()
 });
 
 test('a sheet that is refused says which row or line is at fault, and why', () => {
-  const header = 'forward_index\treverse_index\tcase\n';
+  const header = 'forward_index\treverse_index\tdonor\n';
   const said = (text) => {
     try {
       sheetRows(text);
@@ -141,9 +142,9 @@ test('a sheet that is refused says which row or line is at fault, and why', () =
   assert.match(said(`${header}AAC\u212a\tAAAC\tD1\n`), /is no base$/);
   // No name of a donor is repeated in the reason.
   assert.doesNotMatch(said(`${header}AC-C\tAACA\tsecret-donor\n`), /secret-donor/);
-  assert.throws(() => sheetRows('forward\treverse\tdonor\nAACC\tAAAC\tD1\n'), /its first line must name exactly the columns forward_index, reverse_index, case, in this order, separated by tabs or by commas; it names: forward, reverse, donor/);
+  assert.throws(() => sheetRows('forward\treverse\tdonor\nAACC\tAAAC\tD1\n'), /its first line must name exactly the columns forward_index, reverse_index, donor, in this order, separated by tabs or by commas; it names: forward, reverse, donor/);
   // Tabs, or commas when the first line holds no tab: a tab in the first line decides, however many commas stand beside it.
-  assert.deepEqual(sheetRows('forward_index\treverse_index\tcase\nAACC\tAAAC\tSmith, J, and A\n'), [{ forward: 'AACC', reverse: 'AAAC', donor: 'Smith, J, and A' }]);
+  assert.deepEqual(sheetRows('forward_index\treverse_index\tdonor\nAACC\tAAAC\tSmith, J, and A\n'), [{ forward: 'AACC', reverse: 'AAAC', donor: 'Smith, J, and A' }]);
 });
 
 test('a FASTA file gives the known alleles of the shared cases', async (t) => {
@@ -227,14 +228,14 @@ test('a table gives the cells of the shared cases', async (t) => {
 });
 
 test('a table is read in part where asked, and a fault after that part is not seen', async () => {
-  const table = new Blob(['case\tnote\nD1\t"open\nD2\tx\ty\n']);
-  assert.deepEqual(await readTable(table, { limit: 1 }), { columns: ['case', 'note'], rows: [['D1', '"open']], complete: false });
+  const table = new Blob(['donor\tnote\nD1\t"open\nD2\tx\ty\n']);
+  assert.deepEqual(await readTable(table, { limit: 1 }), { columns: ['donor', 'note'], rows: [['D1', '"open']], complete: false });
   await assert.rejects(readTable(table), /line 3 has 3 cells, but the first line names 2 columns/);
   // The first line is read, whatever the limit.
-  assert.deepEqual(await readTable(new Blob(['case\tnote\n']), { limit: 0 }), { columns: ['case', 'note'], rows: [], complete: true });
-  assert.deepEqual(await readTable(new Blob(['case\tnote\nD1\tx\n']), { limit: 0 }), { columns: ['case', 'note'], rows: [], complete: false });
+  assert.deepEqual(await readTable(new Blob(['donor\tnote\n']), { limit: 0 }), { columns: ['donor', 'note'], rows: [], complete: true });
+  assert.deepEqual(await readTable(new Blob(['donor\tnote\nD1\tx\n']), { limit: 0 }), { columns: ['donor', 'note'], rows: [], complete: false });
   // A table read in pieces of a few bytes is the same table: the pieces end in the middle of lines and of letters.
-  const bytes = new TextEncoder().encode('\ufeffcase\tnote\r\nÅsa\tµ\r\nwell\t"x"\n');
+  const bytes = new TextEncoder().encode('\ufeffdonor\tnote\r\nÅsa\tµ\r\nwell\t"x"\n');
   const pieces = new ReadableStream({
     start(controller) {
       for (let at = 0; at < bytes.length; at += 2) controller.enqueue(bytes.slice(at, at + 2));
@@ -242,7 +243,7 @@ test('a table is read in part where asked, and a fault after that part is not se
     },
   });
   const inPieces = await new Response(pieces).blob();
-  assert.deepEqual(await readTable(inPieces), { columns: ['case', 'note'], rows: [['Åsa', 'µ'], ['well', '"x"']], complete: true });
+  assert.deepEqual(await readTable(inPieces), { columns: ['donor', 'note'], rows: [['Åsa', 'µ'], ['well', '"x"']], complete: true });
   // A file shorter than a byte order mark is cut into lines all the same.
   assert.deepEqual(await readTable(new Blob(['a\n'])), { columns: ['a'], rows: [], complete: true });
   assert.deepEqual(await readTable(new Blob(['a\nb'])), { columns: ['a'], rows: [['b']], complete: true });
@@ -271,4 +272,12 @@ test('the page keeps files under the names the folder of the server takes, as in
   const { names } = JSON.parse(await readFile(new URL('names/names.json', data), 'utf8'));
   assert.ok(names.length >= 30, `only ${names.length} names were found`);
   for (const { name, plain, why } of names) assert.equal(isPlainName(name), plain, `${JSON.stringify(name)}: ${why}`);
+});
+
+test('a table of an earlier version, with a column under its old name, is refused with the name it has now', async () => {
+  const said = "the column 'case' is called 'donor' since immunediscover 0.18.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file";
+  await assert.rejects(readTable(new Blob(['well\tcase\tallele_name\n1\tD1\tA*01\n'])), (error) => error instanceof TableRefused && error.message === said);
+  await assert.rejects(rowsIn(new Blob(['well\tother_case\n1\tD1\n'])), (error) => error instanceof TableRefused && /'other_case' is called 'other_donor'/.test(error.message));
+  // Beside the new name, the old one is a column like any other.
+  assert.deepEqual((await readTable(new Blob(['donor\tcase\nD1\tx\n']))).columns, ['donor', 'case']);
 });

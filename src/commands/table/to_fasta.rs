@@ -48,8 +48,8 @@ pub struct ToFastaParams {
     /// Keep the order of the table instead of sorting by name.
     pub no_sort: bool,
     /// Minimum number of donors carrying the sequence.
-    pub min_cases: usize,
-    pub case_column: String,
+    pub min_donors: usize,
+    pub donor_column: String,
     /// A FASTA file whose sequences are not written: the database, when
     /// the sequences that are not in it are wanted.
     pub not_in: Option<PathBuf>,
@@ -267,11 +267,11 @@ impl<'t> Cells<'t> {
         if let Some(column) = &params.description_column {
             require(table, column, " (the column named by --description-column)")?;
         }
-        if params.min_cases > 1 {
+        if params.min_donors > 1 {
             require(
                 table,
-                &params.case_column,
-                " (needed for --min-cases; name the column with --case-column)",
+                &params.donor_column,
+                " (needed for --min-donors; name the column with --donor-column)",
             )?;
         }
         Ok(Cells {
@@ -285,8 +285,8 @@ impl<'t> Cells<'t> {
                 Some(column) => Some((column.as_str(), table.strs(column)?)),
                 None => None,
             },
-            donors: match params.min_cases > 1 {
-                true => Some(table.strs(&params.case_column)?),
+            donors: match params.min_donors > 1 {
+                true => Some(table.strs(&params.donor_column)?),
                 false => None,
             },
             segregates: match table.has_column(SEGREGATES) {
@@ -552,13 +552,13 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
             found.len()
         );
     }
-    if params.min_cases > 1 {
+    if params.min_donors > 1 {
         let before = found.len();
-        found.retain(|_, of_sequence| of_sequence.donors.len() >= params.min_cases);
+        found.retain(|_, of_sequence| of_sequence.donors.len() >= params.min_donors);
         info!(
-            "{} of {before} sequences were found in at least {} donors (--min-cases)",
+            "{} of {before} sequences were found in at least {} donors (--min-donors)",
             found.len(),
-            params.min_cases
+            params.min_donors
         );
         if params.not_in.is_some() && found.len() < before {
             info!(

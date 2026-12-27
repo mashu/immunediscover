@@ -55,7 +55,7 @@ were seen in one line each, as every line mutates for itself. An allele
 that is inherited is usually found in several donors, so ask for that:
 
 ```
-immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHJ.fasta --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHJ.fasta --min-donors 2
 ```
 
 Confirm a new J allele that only cell lines show, and in few of them, in

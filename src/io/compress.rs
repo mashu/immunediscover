@@ -369,7 +369,7 @@ mod tests {
                 } else {
                     create(&path, gzip).unwrap()
                 };
-                out.write_all(b"case\tcount\nD1\t5\n").unwrap();
+                out.write_all(b"donor\tcount\nD1\t5\n").unwrap();
                 assert_eq!(
                     std::fs::read_to_string(&path).unwrap(),
                     "of an earlier run\n"
@@ -377,7 +377,7 @@ mod tests {
                 assert!(part_path(&path).exists());
                 out.finish().unwrap();
                 assert!(!part_path(&path).exists());
-                assert_eq!(read_to_string(&path).unwrap(), "case\tcount\nD1\t5\n");
+                assert_eq!(read_to_string(&path).unwrap(), "donor\tcount\nD1\t5\n");
                 assert_eq!(
                     open_work_file(&path)
                         .unwrap()
@@ -385,7 +385,7 @@ mod tests {
                         .next()
                         .unwrap()
                         .unwrap(),
-                    "case\tcount"
+                    "donor\tcount"
                 );
             }
         }
@@ -398,14 +398,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("table.tsv.gz");
         let mut out = create(&path, true).unwrap();
-        out.write_all(b"case\tcount\n").unwrap();
+        out.write_all(b"donor\tcount\n").unwrap();
         drop(out);
         assert!(!path.exists());
         assert!(!part_path(&path).exists());
 
         std::fs::write(&path, "of an earlier run\n").unwrap();
         let mut out = create(&path, true).unwrap();
-        out.write_all(b"case\tcount\n").unwrap();
+        out.write_all(b"donor\tcount\n").unwrap();
         drop(out);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),

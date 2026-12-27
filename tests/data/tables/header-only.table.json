@@ -2,7 +2,7 @@
   "about": "A table with its first line only has columns and no rows.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "allele_name",
     "count"
   ],

@@ -194,7 +194,7 @@ fn lost_at_the_neighbouring_bases(
     let mut lost: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let alleles = groups_of(
         rows.iter()
-            .map(|row| (&row.well, &row.case, &row.allele, &row.sequence)),
+            .map(|row| (&row.well, &row.donor, &row.allele, &row.sequence)),
     );
     for of_allele in &alleles {
         let Some(first) = of_allele.first().map(|&row| &rows[row]) else {
@@ -212,7 +212,7 @@ fn lost_at_the_neighbouring_bases(
         if enough && !a_version_passes {
             lost.entry(first.allele.clone())
                 .or_default()
-                .insert(first.case.clone());
+                .insert(first.donor.clone());
         }
     }
     lost

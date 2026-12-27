@@ -1163,7 +1163,7 @@ mod tests {
         let order = Order::from_text("gene,note\nb,first\na,second\n");
         assert_eq!(order_of(&["b", "a"], Some(&order)), ["b", "a"]);
         // A table that is no order names no gene: nothing has a place.
-        let other = Order::from_text("forward_index\treverse_index\tcase\nACGT\tTTGA\tD1\n");
+        let other = Order::from_text("forward_index\treverse_index\tdonor\nACGT\tTTGA\tD1\n");
         assert_eq!(
             along_loci(&names(&["IGHV1-2"]), Some(&other)),
             [Locus {

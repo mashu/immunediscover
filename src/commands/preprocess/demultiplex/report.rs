@@ -19,16 +19,16 @@ const LOW_SHARE: f64 = 0.1;
 
 /// Reads per donor as a chart, most reads first. Donors far below the
 /// usual number are marked: their wells may have failed.
-pub(super) fn reads_per_donor(per_case: &[(String, usize)]) -> Bars {
-    let reads: usize = per_case.iter().map(|(_, count)| count).sum();
-    let bars = per_case
+pub(super) fn reads_per_donor(per_donor: &[(String, usize)]) -> Bars {
+    let reads: usize = per_donor.iter().map(|(_, count)| count).sum();
+    let bars = per_donor
         .iter()
-        .map(|(case, count)| Bar::new(case, *count))
+        .map(|(donor, count)| Bar::new(donor, *count))
         .collect();
     let chart = Bars::new(
         format!(
             "Reads per donor ({} donors, {} reads)",
-            per_case.len(),
+            per_donor.len(),
             with_thousands(reads)
         ),
         bars,
@@ -38,7 +38,7 @@ pub(super) fn reads_per_donor(per_case: &[(String, usize)]) -> Bars {
         warn!(
             "{} of {} donors have less than {:.0} % of the usual number of reads (marked \"low\" in the chart); their results will be weak",
             chart.low_count(),
-            per_case.len(),
+            per_donor.len(),
             100.0 * LOW_SHARE
         );
     }
@@ -131,7 +131,7 @@ pub(super) fn report_counts(
     }
     if counts.left_out > 0 {
         info!(
-            "  - {} ({:.1} %) carry the pair of indices of a donor that --case-pattern leaves out",
+            "  - {} ({:.1} %) carry the pair of indices of a donor that --donor-pattern leaves out",
             with_thousands(counts.left_out),
             percent(counts.left_out, counts.reads)
         );
@@ -145,7 +145,7 @@ pub(super) fn report_counts(
             "Only {:.0} % of the reads were given to a donor{}.",
             percent(of_donors, counts.reads),
             if counts.left_out > 0 {
-                ", those of the donors left out by --case-pattern included"
+                ", those of the donors left out by --donor-pattern included"
             } else {
                 ""
             }

@@ -9,6 +9,7 @@
 // and when nothing of the one before is lost: what could not be kept is
 // asked about first.
 
+import { RENAMED_OPTIONS } from './columns.js';
 import { nothing } from './excluded.js';
 import { ADDED_BY_HAND, OWN_OF_PAGE } from './files.js';
 import { ChangedElsewhere, Kept, filesToKeep, isCopied, isSent, newId, rememberAnalysis } from './kept.js';
@@ -33,6 +34,22 @@ function keptRun(state) {
   };
 }
 
+/** The id of the field of an option in a form: `--min-donors` is `min_donors`. */
+const fieldOf = (option) => option.slice(2).replaceAll('-', '_');
+
+/** The fields of options that were renamed (columns.js), by their id before and now. */
+const RENAMED_FIELDS = new Map(RENAMED_OPTIONS.map(([old, now]) => [fieldOf(old), fieldOf(now)]));
+
+/**
+ * What a form of an earlier version kept by the id of a field (`values`,
+ * `auto`), by the ids of now: what was entered for `--case-pattern` is
+ * what is entered for `--donor-pattern`, and is not left behind under a
+ * name the form no longer has.
+ */
+export function namedNow(kept) {
+  return Object.fromEntries(Object.entries(kept ?? {}).map(([id, value]) => [RENAMED_FIELDS.get(id) ?? id, value]));
+}
+
 /**
  * Put a run that an analysis kept (`keptRun`) back into the state of its
  * step or command; `has(path)` says which files the page holds, and
@@ -40,7 +57,8 @@ function keptRun(state) {
  * files the page names (`namedFiles`). Rows that could not be sorted by
  * what is excluded are sorted anew.
  */
-function restoreRun(state, was, { has, result, named }) {
+function restoreRun(state, kept, { has, result, named }) {
+  const was = { ...kept, values: namedNow(kept.values), auto: kept.auto && namedNow(kept.auto), unset: kept.unset?.map((id) => RENAMED_FIELDS.get(id) ?? id) };
   Object.assign(state.values, was.values);
   for (const id of was.unset ?? []) state.values[id] = undefined;
   // Versions before 0.15.0 gave the tables beside a result their name

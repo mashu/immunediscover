@@ -105,7 +105,7 @@ export class PlateModel {
    */
   wellsOfRow(record) {
     const number = wellOf(record.well);
-    return number === null ? this.wellsOf(record.case) : [this.well(number, record.case)];
+    return number === null ? this.wellsOf(record.donor) : [this.well(number, record.donor)];
   }
 
   /**
@@ -140,10 +140,10 @@ export class PlateModel {
    * 0.14.0 only those that were given reads.
    */
   addReadCounts(table) {
-    for (const record of records(table, ['well', 'case', 'count', 'mean_length', 'forward_index', 'reverse_index', 'expected_errors_median', 'overlap_differences_mean', 'reads_with_overlap_differences'])) {
+    for (const record of records(table, ['well', 'donor', 'count', 'mean_length', 'forward_index', 'reverse_index', 'expected_errors_median', 'overlap_differences_mean', 'reads_with_overlap_differences'])) {
       const number = wellOf(record.well);
       if (number === null) continue;
-      const well = this.well(number, record.case);
+      const well = this.well(number, record.donor);
       well.reads = numberOf(record.count) ?? 0;
       well.readLength = numberOf(record.mean_length);
       // How sure the reads of the well are, and for merged reads how much
@@ -210,7 +210,7 @@ export class PlateModel {
    */
   addAlleles(key, table) {
     const wanted = [
-      'well', 'case', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'ratio',
+      'well', 'donor', 'gene', 'allele_name', 'nearest_allele', 'db_distance', 'count', 'ratio',
       'donors_seen', 'evidence', 'expected_errors_median', 'flank_index',
       // Whether the donor may hold reads of another well (`search exact`).
       'allele_few_reads', 'spill_from', 'spill_from_count',
@@ -309,12 +309,12 @@ export class PlateModel {
    * the step.
    */
   addSpillEvidence(table) {
-    const wanted = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found', 'few_reads_elsewhere', 'other_log10_ratio'];
+    const wanted = ['well', 'donor', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_well', 'other_donor', 'other_count', 'other_reads_share', 'share_times', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found', 'few_reads_elsewhere', 'other_log10_ratio'];
     for (const well of this.wells.values()) if (well.spill) delete well.spill.rests;
     for (const record of records(table, wanted)) {
       const number = wellOf(record.well);
       // No well is made for a row: the alleles of the step say which wells there are.
-      const wells = number === null ? this.wellsOf(record.case) : [this.wells.get(number)];
+      const wells = number === null ? this.wellsOf(record.donor) : [this.wells.get(number)];
       for (const well of wells) {
         if (!well?.spill) continue;
         well.spill.rests ??= [];
@@ -328,10 +328,10 @@ export class PlateModel {
           };
           well.spill.rests.push(allele);
         }
-        if (record.other_case) {
+        if (record.other_donor) {
           allele.others.push({
             // The other well: its donor, and its number where the table says it.
-            donor: record.other_case, well: wellOf(record.other_well),
+            donor: record.other_donor, well: wellOf(record.other_well),
             reads: numberOf(record.other_count), share: numberOf(record.other_reads_share),
             times: numberOf(record.share_times), named: record.is_spill_from === 'true',
             // The alleles the reads of that well would bring here, and how many of them are here.
@@ -348,15 +348,15 @@ export class PlateModel {
   /** Genotypes per donor and gene (`analyze genotype`): those of a donor stand in each of its wells. */
   addGenotypes(table) {
     for (const well of this.wells.values()) delete well.genotypes;
-    for (const record of records(table, ['case', 'gene', 'genotype', 'allele_1', 'allele_2'])) {
+    for (const record of records(table, ['donor', 'gene', 'genotype', 'allele_1', 'allele_2'])) {
       // A donor no other table has placed is drawn in the next free
       // place: which well it sits in is not known.
-      if (!this.wellsOfDonor.has(record.case)) {
+      if (!this.wellsOfDonor.has(record.donor)) {
         let number = 1;
         while (this.wells.has(number)) number += 1;
-        this.well(number, record.case).isPlaced = false;
+        this.well(number, record.donor).isPlaced = false;
       }
-      for (const well of this.wellsOf(record.case)) {
+      for (const well of this.wellsOf(record.donor)) {
         (well.genotypes ??= []).push({
           gene: record.gene,
           genotype: record.genotype,

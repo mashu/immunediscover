@@ -22,7 +22,7 @@ use crate::seq::{gene_of, Allele, Names};
 /// nearest to.
 const COLUMNS: VariantColumns<'static> = VariantColumns {
     well: "well",
-    case: "case",
+    donor: "donor",
     gene: "gene",
     name: "db_name",
     sequence: "sequence",
@@ -48,7 +48,7 @@ pub struct SummaryThresholds {
 /// Reads with the same values in these columns are one row of the
 /// summary. The nearest allele follows from the sequence, so a row is a
 /// donor, a sequence and a heptamer.
-const SUMMED_BY: [&str; 5] = ["well", "case", "db_name", "sequence", "heptamer"];
+const SUMMED_BY: [&str; 5] = ["well", "donor", "db_name", "sequence", "heptamer"];
 
 /// The rows of the summary as they are gathered from the pieces of the
 /// table of reads: of a piece only its groups are kept.
@@ -124,7 +124,7 @@ fn count_with_their_heptamer(summary: &mut Frame) -> Result<()> {
     let heptamers = summary.texts("heptamer")?;
     let counted = flank_versions::count_with_their_version(
         summary,
-        &["well", "case", "db_name", "sequence"],
+        &["well", "donor", "db_name", "sequence"],
         &heptamers,
         |first, second| match flank_versions::relation_of(
             &[heptamers[first].as_str()],
@@ -171,7 +171,7 @@ fn summary_of(
     let full_ratio = ratio_to_gene_max(&summary, &COLUMNS, &full_count)?;
     let within_allele: Vec<f64> =
         summary
-            .group_by(&["well", "case", "db_name"])?
+            .group_by(&["well", "donor", "db_name"])?
             .map_rows(|rows| {
                 let max = rows.iter().map(|&r| count[r]).max().unwrap_or(1) as f64;
                 rows.iter().map(|&r| count[r] as f64 / max).collect()
@@ -269,14 +269,14 @@ mod tests {
         ]
     }
 
-    /// Rows of the table of reads: `well case nearest sequence heptamer`,
+    /// Rows of the table of reads: `well donor nearest sequence heptamer`,
     /// with expected errors that grow with the row.
     fn hits(rows: &[&str]) -> Frame {
         let cells: Vec<Vec<&str>> = rows.iter().map(|row| row.split(' ').collect()).collect();
         let column = |at: usize| Column::from_strings(cells.iter().map(|row| row[at]));
         Frame::from_columns([
             ("well", column(0)),
-            ("case", column(1)),
+            ("donor", column(1)),
             ("db_name", column(2)),
             ("sequence", column(3)),
             ("heptamer", column(4)),

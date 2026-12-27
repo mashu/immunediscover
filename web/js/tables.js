@@ -26,6 +26,7 @@
 // program to the same cells and the same refusals.
 
 import { blockAt, blockedStream, isBlocked } from './bgzf.js';
+import { RENAMED_COLUMNS, RENAMED_IN } from './columns.js';
 
 /** A table the program refuses. Its message says why, as the end of a sentence ("line 3 has 4 cells, …"). */
 export class TableRefused extends Error {}
@@ -445,11 +446,27 @@ export async function bytesOf(blob, most = Infinity) {
 }
 
 /**
+ * What to say of a table whose first line names `columns` when it has a
+ * column under the name it had before version RENAMED_IN and not under
+ * the new one, in the words of the program (`column_note` in
+ * src/renamed.rs); null for any other table. The page reads no such
+ * table: read as if it had the new names, it would show other donors,
+ * or none.
+ */
+export function renamedNote(columns) {
+  const found = RENAMED_COLUMNS.find(([old, now]) => columns.includes(old) && !columns.includes(now));
+  if (!found) return null;
+  const [old, now] = found;
+  return `The column '${old}' is called '${now}' since immunediscover ${RENAMED_IN}, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file`;
+}
+
+/**
  * Read a table from a blob without holding it: every row goes to
  * `each(cells)`, up to `limit` rows. Gives `{ columns, complete }`: the
  * names of the columns, and whether the table ended where reading
  * stopped. Throws `TableRefused` for a table the program refuses (as far
- * as it was read).
+ * as it was read), and for one of an earlier version whose columns had
+ * other names (`renamedNote`).
  */
 async function scan(blob, each, { limit = Infinity } = {}) {
   const table = new TableRows();
@@ -460,7 +477,12 @@ async function scan(blob, each, { limit = Infinity } = {}) {
       complete = false;
       return false;
     }
+    const named = table.columns !== null;
     const cells = table.take(line, number);
+    if (!named) {
+      const note = renamedNote(table.columns);
+      if (note) throw new TableRefused(`${note[0].toLowerCase()}${note.slice(1)}`);
+    }
     if (cells !== null) {
       rows += 1;
       each(cells);
@@ -600,7 +622,7 @@ export function shortened(number) {
 }
 
 /** The column of the donors: its cells are names, whatever they look like (`007`, `1e5`). */
-export const DONOR_COLUMN = 'case';
+export const DONOR_COLUMN = 'donor';
 
 /**
  * Which columns of a table hold numbers, for setting and sorting them

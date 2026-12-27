@@ -82,7 +82,7 @@ mod tests {
         let counts = [80, 10, 9, 0, 0, 0];
         let row = |well: usize, allele: &str, count: i64| Seen {
             well: well.to_string(),
-            case: format!("D{well}"),
+            donor: format!("D{well}"),
             gene: "G".to_string(),
             allele: allele.to_string(),
             count,

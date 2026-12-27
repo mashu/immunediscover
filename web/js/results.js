@@ -77,7 +77,7 @@ function readsSummary(model, found = null) {
 
 /** Summary of a table of alleles per donor. */
 function allelesSummary(table, { withNew, known = { alleles: null, why: null }, regions = null, absorbed = new Map(), exclusion = null }) {
-  const rows = onePerDonor(records(table, ['well', 'case', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'flank_index', 'count', 'absorbed_reads', 'relation']));
+  const rows = onePerDonor(records(table, ['well', 'donor', 'gene', 'allele_name', 'nearest_allele', 'sequence', 'db_distance', 'db_differences', 'named_after_differences', 'flank_index', 'count', 'absorbed_reads', 'relation']));
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows: nothing passed the thresholds.');
   const alleles = new Map();
   for (const row of rows) {
@@ -88,12 +88,12 @@ function allelesSummary(table, { withNew, known = { alleles: null, why: null }, 
     }
     // The relation is judged in every donor on its own.
     if (row.relation) allele.relations.set(row.relation, (allele.relations.get(row.relation) ?? 0) + 1);
-    allele.carriers.add(row.case);
+    allele.carriers.add(row.donor);
     allele.rows.push(row);
-    allele.reads.push({ label: row.case, value: numberOf(row.count) ?? 0 });
+    allele.reads.push({ label: row.donor, value: numberOf(row.count) ?? 0 });
     allele.exact += (numberOf(row.count) ?? 0) - (numberOf(row.absorbed_reads) ?? 0);
   }
-  const donors = new Set(rows.map((row) => row.case)).size;
+  const donors = new Set(rows.map((row) => row.donor)).size;
   const list = [...alleles.values()].sort((a, b) => a.gene.localeCompare(b.gene, 'en', { numeric: true }) || a.name.localeCompare(b.name, 'en', { numeric: true }));
   const fresh = list.filter((allele) => allele.isNew);
   // Reads of a sequence in the donors that carry it: the median, and from
@@ -243,7 +243,7 @@ export function heterozygousShare(counts) {
 
 /** Summary of the genotypes: per gene, how many donors carry one allele or two, or cannot be told. */
 function genotypeSummary(table) {
-  const rows = records(table, ['case', 'gene', 'genotype']);
+  const rows = records(table, ['donor', 'gene', 'genotype']);
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const genes = new Map();
   const kinds = new Map();
@@ -257,7 +257,7 @@ function genotypeSummary(table) {
   const order = ['homozygous', 'heterozygous', ...[...kinds.keys()].filter((kind) => !(kind in series)), 'undecided'];
   const undecided = kinds.get('undecided') ?? 0;
   const heterozygous = heterozygousShare(kinds);
-  const donors = new Set(rows.map((row) => row.case)).size;
+  const donors = new Set(rows.map((row) => row.donor)).size;
   return h('div', { class: 'summary' },
     h('dl', { class: 'figures large' },
       figure('Donors', withThousands(donors), null, 'Donors with a genotype for at least one gene.'),

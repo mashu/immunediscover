@@ -293,3 +293,74 @@ fn no_section_of_the_guide_stands_twice() {
         }
     }
 }
+
+/// The pairs `["old", "new"]` of the list `name` in web/js/columns.js.
+fn renamed_on_the_page(page: &str, name: &str) -> Vec<(String, String)> {
+    let start = page
+        .find(&format!("export const {name} = ["))
+        .unwrap_or_else(|| panic!("web/js/columns.js has no {name}"));
+    let list = &page[start..start + page[start..].find("];").unwrap()];
+    list.lines()
+        .filter_map(|line| {
+            let line = line.trim().strip_prefix("[\"")?.strip_suffix("\"],")?;
+            let (old, new) = line.split_once("\", \"")?;
+            Some((old.to_string(), new.to_string()))
+        })
+        .collect()
+}
+
+/// The page refuses a table of an earlier version for the same columns
+/// as the program, and says the same of it: both have the list from
+/// one place each (`src/renamed.rs`, and docs/columns.md through
+/// scripts/web-columns.py), and the two must agree.
+#[test]
+fn the_page_and_the_program_know_the_same_renamed_names() {
+    use immunediscover::renamed;
+    let page = read("web/js/columns.js");
+    let pairs = |list: &[(&str, &str)]| -> Vec<(String, String)> {
+        list.iter()
+            .map(|(old, new)| (old.to_string(), new.to_string()))
+            .collect()
+    };
+    assert_eq!(
+        renamed_on_the_page(&page, "RENAMED_COLUMNS"),
+        pairs(&renamed::COLUMNS)
+    );
+    assert_eq!(
+        renamed_on_the_page(&page, "RENAMED_OPTIONS"),
+        pairs(&renamed::OPTIONS)
+    );
+    assert!(
+        page.contains(&format!(
+            "export const RENAMED_IN = \"{}\";",
+            renamed::SINCE
+        )),
+        "web/js/columns.js names another version than {}",
+        renamed::SINCE
+    );
+    // The page says what the program says.
+    let tables = read("web/js/tables.js");
+    let said = renamed::column_note("donor", &["case"]).unwrap();
+    let on_the_page = said
+        .replace("'case'", "'${old}'")
+        .replace("'donor'", "'${now}'")
+        .replace(renamed::SINCE, "${RENAMED_IN}");
+    assert!(
+        tables.contains(&on_the_page),
+        "web/js/tables.js does not say: {on_the_page}"
+    );
+}
+
+/// An option that was renamed is no option of any command any more, and
+/// its new name is one.
+#[test]
+fn a_renamed_option_is_known_by_its_new_name_alone() {
+    let mut all: BTreeSet<String> = general_options().into_iter().collect();
+    for leaf in leaves() {
+        all.extend(leaf.options);
+    }
+    for (old, new) in immunediscover::renamed::OPTIONS {
+        assert!(!all.contains(old), "{old} is still an option");
+        assert!(all.contains(new), "{new} is no option");
+    }
+}

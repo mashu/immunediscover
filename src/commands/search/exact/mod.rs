@@ -309,7 +309,7 @@ mod tests {
             .iter()
             .map(|&(name, count)| CountRow {
                 well: "1".to_string(),
-                case: "D1".to_string(),
+                donor: "D1".to_string(),
                 gene: "G".to_string(),
                 allele: name.to_string(),
                 sequence: String::new(),
@@ -327,7 +327,7 @@ mod tests {
             counts: rows[..passing].to_vec(),
             found: rows,
             border: vec![BorderRow {
-                case: "D1".to_string(),
+                donor: "D1".to_string(),
                 gene: "G".to_string(),
                 matched_total: places,
                 accepted_total: 0,

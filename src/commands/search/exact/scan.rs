@@ -45,7 +45,7 @@ pub struct ScanSettings<'a> {
 /// Border-filter bookkeeping for one donor and gene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BorderRow {
-    pub case: String,
+    pub donor: String,
     pub gene: String,
     pub matched_total: usize,
     pub accepted_total: usize,
@@ -98,7 +98,7 @@ enum InRead {
 fn shown(table: &Reads, db: &[Allele], read: usize, allele: usize, parts: Vec<String>) -> Shown {
     Shown {
         well: table.well[read].to_string(),
-        case: table.case[read].to_string(),
+        donor: table.donor[read].to_string(),
         allele: db[allele].name.clone(),
         parts,
     }
@@ -130,11 +130,11 @@ impl Collapser {
     }
 
     fn add(&mut self, table: &Reads, db: &[Allele], read: usize, hit: Hit) {
-        // Rows are identical when well, case, allele *name* and flanks agree.
+        // Rows are identical when well, donor, allele *name* and flanks agree.
         let next = self.read_keys.len();
         let read_key = *self
             .read_keys
-            .entry((table.well[read].to_string(), table.case[read].to_string()))
+            .entry((table.well[read].to_string(), table.donor[read].to_string()))
             .or_insert(next);
         let next = self.name_keys.len();
         let name_key = *self
@@ -220,7 +220,7 @@ impl Gathered {
         for hit in hits {
             if let Some(accepted) = hit.border_verdict {
                 let gene = gene_of(&db[hit.allele].name);
-                if !self.border_verdict(&table.case[read], gene, accepted) {
+                if !self.border_verdict(&table.donor[read], gene, accepted) {
                     continue;
                 }
             }
@@ -233,12 +233,12 @@ impl Gathered {
 
     /// Count a match the border filter looked at for its donor and gene;
     /// whether it is accepted.
-    fn border_verdict(&mut self, case: &str, gene: &str, accepted: bool) -> bool {
-        let key = (case.to_string(), gene.to_string());
+    fn border_verdict(&mut self, donor: &str, gene: &str, accepted: bool) -> bool {
+        let key = (donor.to_string(), gene.to_string());
         let border = &mut self.border;
         let slot = *self.border_index.entry(key.clone()).or_insert_with(|| {
             border.push(BorderRow {
-                case: key.0,
+                donor: key.0,
                 gene: key.1,
                 matched_total: 0,
                 accepted_total: 0,
@@ -285,7 +285,7 @@ fn counted_with_their_version(mut versions: Vec<Version>) -> Vec<Version> {
     let reads: Vec<i64> = versions.iter().map(|version| version.full_count).collect();
     let groups = groups_of(versions.iter().map(|version| {
         let shown = &version.shown;
-        (&shown.well, &shown.case, &shown.allele)
+        (&shown.well, &shown.donor, &shown.allele)
     }));
     let parts = |row: usize| -> Vec<&str> {
         versions[row]
@@ -397,7 +397,7 @@ pub fn scan(
         ..
     } = gathered;
     let versions = counted_with_their_version(collapser.versions(table, db));
-    border.sort_by(|a, b| (&a.case, &a.gene).cmp(&(&b.case, &b.gene)));
+    border.sort_by(|a, b| (&a.donor, &a.gene).cmp(&(&b.donor, &b.gene)));
     Ok(ScanResult {
         layout,
         versions,
@@ -425,7 +425,7 @@ mod tests {
 
     fn reads(lines: &[String]) -> (tempfile::NamedTempFile, Reads) {
         let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
-        writeln!(file, "well\tcase\tname\tgenomic_sequence").unwrap();
+        writeln!(file, "well\tdonor\tname\tgenomic_sequence").unwrap();
         for (number, line) in lines.iter().enumerate() {
             writeln!(file, "{}", line.replace("NAME", &format!("r{number}"))).unwrap();
         }
@@ -480,7 +480,7 @@ mod tests {
             .map(|version| match (name, part) {
                 (_, Some(at)) => version.shown.parts[at].clone(),
                 ("well", _) => version.shown.well.clone(),
-                ("case", _) => version.shown.case.clone(),
+                ("donor", _) => version.shown.donor.clone(),
                 ("db_name", _) => version.shown.allele.clone(),
                 ("full_count", _) => version.full_count.to_string(),
                 _ => panic!("no column {name}"),
@@ -539,7 +539,7 @@ mod tests {
         let one = scanned(&lines, 0, &mode);
         lines.reverse();
         let other = scanned(&lines, 0, &mode);
-        for name in ["well", "case", "db_name", "heptamer", "full_count"] {
+        for name in ["well", "donor", "db_name", "heptamer", "full_count"] {
             assert_eq!(column(&one, name), column(&other, name));
         }
         assert_eq!(
@@ -559,7 +559,7 @@ mod tests {
             let heptamer = scanned(lines, border, &FlankMode::Rss(vec![RssElement::Heptamer]));
             let table = table_of(&heptamer);
             assert_eq!(table.nrows(), 0);
-            for name in ["well", "case", "db_name", "prefix", "sequence", "heptamer"] {
+            for name in ["well", "donor", "db_name", "prefix", "sequence", "heptamer"] {
                 assert!(table.has_column(name), "{name}");
             }
             assert!(table.has_column("full_count"));
@@ -569,7 +569,7 @@ mod tests {
             assert_eq!(table.nrows(), 0);
             for name in [
                 "well",
-                "case",
+                "donor",
                 "db_name",
                 "prefix",
                 "sequence",

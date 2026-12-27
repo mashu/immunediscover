@@ -8,7 +8,7 @@ use std::path::Path;
 use super::plate::{Generator, HEPTAMER};
 
 /// The header of an index sheet.
-pub const SHEET: &str = "forward_index\treverse_index\tcase\n";
+pub const SHEET: &str = "forward_index\treverse_index\tdonor\n";
 
 /// The bases between the indices of the reads of [`two_reads`].
 pub const SHORT_INSERT: &str = "GATTACAGATTACAGATTACAGATTACA";
@@ -56,7 +56,7 @@ pub fn reverse_complement(bases: &str) -> String {
 /// A table of reads as `preprocess demultiplex` writes it, from
 /// (well, donor, read); the reads are named in their order.
 pub fn write_reads(path: &Path, reads: &[(usize, String, String)]) {
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
+    let mut text = String::from("well\tdonor\tname\tgenomic_sequence\texpected_errors\n");
     for (number, (well, donor, read)) in reads.iter().enumerate() {
         let _ = writeln!(text, "{well}\t{donor}\tread{number}\t{read}\t0.25");
     }

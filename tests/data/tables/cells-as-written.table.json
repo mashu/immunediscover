@@ -1,7 +1,7 @@
 {
   "about": "The text of a cell is what stands in the file: no zero, blank or letter is taken from it or added to it.",
   "columns": [
-    "case",
+    "donor",
     "note"
   ],
   "rows": [

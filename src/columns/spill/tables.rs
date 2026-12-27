@@ -26,7 +26,7 @@ pub const COLUMNS: [&str; 8] = [
 /// order.
 pub const EVIDENCE_COLUMNS: [&str; 18] = [
     "well",
-    "case",
+    "donor",
     "gene",
     "allele_name",
     "count",
@@ -35,7 +35,7 @@ pub const EVIDENCE_COLUMNS: [&str; 18] = [
     "reported",
     "few_reads_elsewhere",
     "other_well",
-    "other_case",
+    "other_donor",
     "other_count",
     "other_reads_share",
     "share_times",
@@ -161,11 +161,11 @@ impl Spill<'_> {
             .map(|allele| (plate.allele(allele), allele))
             .collect();
         let well = wells_of(frame, names)?;
-        let (case, gene) = (frame.texts(names.case)?, frame.texts(names.gene)?);
+        let (donor, gene) = (frame.texts(names.donor)?, frame.texts(names.gene)?);
         let name = frame.texts(names.name)?;
         (0..frame.nrows())
             .map(|row| {
-                let well = wells.get(&(well[row].as_str(), case[row].as_str()));
+                let well = wells.get(&(well[row].as_str(), donor[row].as_str()));
                 let allele = alleles.get(&(gene[row].as_str(), name[row].as_str()));
                 let both = well.copied().zip(allele.copied());
                 both.ok_or_else(|| {
@@ -173,7 +173,7 @@ impl Spill<'_> {
                         "Row {} of the table holds an allele that is not among those seen: {} of donor {}",
                         row + 1,
                         name[row],
-                        case[row]
+                        donor[row]
                     ))
                 })
             })
@@ -221,8 +221,8 @@ impl Spill<'_> {
             number(4, &|row| plate.ratio(row.well, row.allele)),
             number(6, &share),
             Column::from_bools(rows.iter().map(|row| {
-                let (case, allele) = (plate.well(row.well).1, plate.allele(row.allele).1);
-                reported.contains(&(case.to_string(), allele.to_string()))
+                let (donor, allele) = (plate.well(row.well).1, plate.allele(row.allele).1);
+                reported.contains(&(donor.to_string(), allele.to_string()))
             })),
             number(4, &|row| self.background.in_well(row.well, row.allele)),
             Column::Str(of_other(&rows, |_, other| plate.well(other).0.to_string())),
@@ -291,7 +291,7 @@ mod tests {
 
     const NAMES: VariantColumns<'static> = VariantColumns {
         well: "well",
-        case: "case",
+        donor: "donor",
         gene: "gene",
         name: "db_name",
         sequence: "sequence",
@@ -304,7 +304,7 @@ mod tests {
     fn seen() -> Vec<Seen> {
         let one = |donor: usize, gene: usize, allele: usize, count: i64| Seen {
             well: String::new(),
-            case: format!("D{donor:02}"),
+            donor: format!("D{donor:02}"),
             gene: format!("G{gene:02}"),
             allele: format!("G{gene:02}*{allele:02}"),
             count,
@@ -330,7 +330,7 @@ mod tests {
         let text =
             |of: fn(&Seen) -> &String| Column::from_strings(rows.iter().map(|row| of(row).clone()));
         Frame::from_columns([
-            ("case", text(|row| &row.case)),
+            ("donor", text(|row| &row.donor)),
             ("gene", text(|row| &row.gene)),
             ("db_name", text(|row| &row.allele)),
         ])
@@ -344,10 +344,10 @@ mod tests {
         let spill = Spill::of(&seen);
         spill.add_columns(&mut frame, &NAMES).unwrap();
         assert_eq!(&frame.names()[3..], COLUMNS);
-        let cells = |case: &str, allele: &str| -> Vec<String> {
+        let cells = |donor: &str, allele: &str| -> Vec<String> {
             let row = (0..frame.nrows())
                 .find(|&row| {
-                    frame.written("case").unwrap()[row] == case
+                    frame.written("donor").unwrap()[row] == donor
                         && frame.written("db_name").unwrap()[row] == allele
                 })
                 .unwrap();
@@ -393,14 +393,14 @@ mod tests {
         let reported: HashSet<(String, String)> = seen
             .iter()
             .filter(|row| row.count >= 5)
-            .map(|row| (row.case.clone(), row.allele.clone()))
+            .map(|row| (row.donor.clone(), row.allele.clone()))
             .collect();
         let table = Spill::of(&seen).evidence(&reported).unwrap();
         assert_eq!(table.names(), EVIDENCE_COLUMNS);
         let of = |name: &str| table.written(name).unwrap();
         // Eight alleles that D08 and D09 carry, and one that nobody does.
         assert_eq!(table.nrows(), 17);
-        assert!(of("case").iter().all(|case| case == "D20"));
+        assert!(of("donor").iter().all(|donor| donor == "D20"));
         let first = |rows: &[&str], times: usize| -> Vec<String> {
             let all = rows.iter().cycle().take(rows.len() * times);
             all.map(|cell| cell.to_string()).collect()
@@ -412,7 +412,7 @@ mod tests {
         // The likeliest well first: D09 has three alleles more, which are
         // not here.
         let others = with_last(first(&["D08", "D09"], 8), "");
-        assert_eq!(of("other_case"), others);
+        assert_eq!(of("other_donor"), others);
         assert_eq!(
             of("is_spill_from"),
             with_last(first(&["true", "false"], 8), "")

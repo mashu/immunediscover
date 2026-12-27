@@ -62,9 +62,9 @@ pub struct GenomeParams {
 
 /// `<output>.discarded.tsv` next to the result table.
 fn discarded_path(output: &Path) -> PathBuf {
-    let text = output.to_string_lossy();
-    let base = text.strip_suffix(".gz").unwrap_or(&text);
-    PathBuf::from(format!("{base}.discarded.tsv"))
+    let mut name = crate::io::path::without_gz(output).into_os_string();
+    name.push(".discarded.tsv");
+    PathBuf::from(name)
 }
 
 /// Run the command. The result is gzip-compressed and written to `output`

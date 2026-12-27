@@ -400,7 +400,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_stream_gives_one_record_at_a_time_in_upper_case() {
+    fn a_stream_gives_one_record_at_a_time_in_upper_donor() {
         let text = b">chr1 first\nacgtNN\nACgt\r\n\n>chr2\n>chr3\nTT\n";
         let mut stream = FastaStream::new(&text[..], "test");
         let mut sequence = Vec::new();

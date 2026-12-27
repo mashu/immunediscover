@@ -19,7 +19,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::compress::{lacks_end, open_maybe_gzip, open_reads};
-use super::path::always_gz;
+use super::path::{always_gz, without_gz};
 use super::tsv;
 use crate::error::{describe_io, Error, Result};
 use crate::logging::some_of;
@@ -408,8 +408,14 @@ fn judge_table(input: &Input, first_line: &str, rows: bool) -> Option<String> {
         } else {
             ""
         };
+        // Columns of an earlier version under their old names.
+        let renamed: String = missing
+            .iter()
+            .filter_map(|wanted| crate::renamed::column_note(wanted, &columns))
+            .map(|note| format!(" {note}."))
+            .collect();
         return Some(format!(
-            "the {noun} {} {verb} missing. The table has: {}.{commas}",
+            "the {noun} {} {verb} missing. The table has: {}.{renamed}{commas}",
             listed(&missing),
             listed(&columns),
         ));
@@ -503,17 +509,22 @@ fn writable(path: &Path) -> Result<()> {
 /// very run was made before, the command stops with
 /// [`Error::AlreadyDone`] ([`super::record`]).
 pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
-    check_named(output, output, inputs)
+    check_named(output, output, output, inputs)
 }
 
 /// [`check_output`] for a result that is written gzip-compressed, with
 /// `.gz` added to its name where the name does not end in it: the file
-/// that is written is checked, and so is the name that was given.
+/// that is written is checked, and so is the name that was given. The
+/// result is named without `.gz` ([`without_gz`]): `exact.tsv` and
+/// `exact.tsv.gz` are one result, with one record.
 pub fn check_output_gz(output: &Path, inputs: &[&Path]) -> Result<()> {
-    check_named(output, &always_gz(output), inputs)
+    let written = always_gz(output);
+    check_named(output, &written, &without_gz(&written), inputs)
 }
 
-fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
+/// Check the result given as `output`, written to `written` and named
+/// `result`.
+fn check_named(output: &Path, written: &Path, result: &Path, inputs: &[&Path]) -> Result<()> {
     let names: &[&Path] = if written == output {
         &[output]
     } else {
@@ -541,7 +552,7 @@ fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
             return Err(super::record::another_result(name));
         }
     }
-    super::record::names_result(output, written, &read)
+    super::record::names_result(output, written, result, &read)
 }
 
 /// Check the file `written` that takes a result of a command that keeps
@@ -624,9 +635,9 @@ mod tests {
         );
         assert_eq!(look_at("c1.fq", b"@r\n\n+\n\n"), Seen::Fastq);
         assert_eq!(
-            look_at("d.tsv", b"well\tcase\r\nA1\tD1\r\n"),
+            look_at("d.tsv", b"well\tdonor\r\nA1\tD1\r\n"),
             Seen::Table {
-                first_line: "well\tcase".into(),
+                first_line: "well\tdonor".into(),
                 rows: true
             }
         );
@@ -639,18 +650,18 @@ mod tests {
         );
         // As saved by a spreadsheet program: byte-order mark, CR LF.
         assert_eq!(
-            look_at("j.tsv", b"\xef\xbb\xbfforward_index\tcase\r\nACGT\tD1\r\n"),
+            look_at("j.tsv", b"\xef\xbb\xbfforward_index\tdonor\r\nACGT\tD1\r\n"),
             Seen::Table {
-                first_line: "forward_index\tcase".into(),
+                first_line: "forward_index\tdonor".into(),
                 rows: true
             }
         );
         // One word is a table of one column, and an empty line under it
         // is its row: the row whose cell is empty.
         assert_eq!(
-            look_at("l.tsv", b"case\n\n"),
+            look_at("l.tsv", b"donor\n\n"),
             Seen::Table {
-                first_line: "case".into(),
+                first_line: "donor".into(),
                 rows: true
             }
         );
@@ -687,10 +698,10 @@ mod tests {
     #[test]
     fn a_good_set_of_files_passes() {
         let dir = tempfile::tempdir().unwrap();
-        let reads = file(&dir, "reads.tsv", b"well\tcase\tname\nA1\tD1\tr1\n");
+        let reads = file(&dir, "reads.tsv", b"well\tdonor\tname\nA1\tD1\tr1\n");
         let alleles = file(&dir, "alleles.fa", b">IGHV1-1*01\nACGT\n");
         check(&[
-            Input::table(&reads, "reads").columns(&["well", "case"]),
+            Input::table(&reads, "reads").columns(&["well", "donor"]),
             Input::fasta(&alleles, "known alleles"),
         ])
         .unwrap();
@@ -699,7 +710,7 @@ mod tests {
     #[test]
     fn files_in_the_wrong_order_are_recognised() {
         let dir = tempfile::tempdir().unwrap();
-        let reads = file(&dir, "reads.tsv", b"well\tcase\nA1\tD1\n");
+        let reads = file(&dir, "reads.tsv", b"well\tdonor\nA1\tD1\n");
         let alleles = file(&dir, "alleles.fa", b">IGHV1-1*01\nACGT\n");
         let (problems, misplaced) = problems(check(&[
             Input::table(&alleles, "reads").written_by("preprocess demultiplex"),
@@ -717,21 +728,21 @@ mod tests {
     fn every_problem_names_the_file_and_the_remedy() {
         let dir = tempfile::tempdir().unwrap();
         let empty = file(&dir, "empty.tsv", b"");
-        let header_only = file(&dir, "header.tsv", b"well\tcase\n");
+        let header_only = file(&dir, "header.tsv", b"well\tdonor\n");
         let other = file(&dir, "other.tsv", b"a\tb\n1\t2\n");
         let folder = dir.path().to_path_buf();
         let missing = dir.path().join("missing.tsv");
         let (problems, misplaced) = problems(check(&[
             Input::table(&empty, "reads"),
             Input::table(&header_only, "reads"),
-            Input::table(&other, "reads").columns(&["well", "case", "b"]),
+            Input::table(&other, "reads").columns(&["well", "donor", "b"]),
             Input::table(&folder, "reads"),
             Input::table(&missing, "reads"),
         ]));
         assert!(!misplaced);
         assert!(problems[0].ends_with("empty.tsv (reads): the file is empty."));
         assert!(problems[1].contains("column names but no rows"));
-        assert!(problems[2].contains("the columns well, case are missing. The table has: a, b."));
+        assert!(problems[2].contains("the columns well, donor are missing. The table has: a, b."));
         assert!(problems[3].contains("this is a folder, not a file"));
         assert!(problems[4].contains("there is no such file"));
 

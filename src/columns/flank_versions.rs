@@ -422,7 +422,7 @@ mod tests {
     /// Versions of one sequence in two donors: flanks and reads.
     fn versions(rows: &[(&str, &str, i64)]) -> (Frame, Vec<String>) {
         let frame = Frame::from_columns([
-            ("case", Column::from_strings(rows.iter().map(|r| r.0))),
+            ("donor", Column::from_strings(rows.iter().map(|r| r.0))),
             ("flank", Column::from_strings(rows.iter().map(|r| r.1))),
             ("full_count", Column::from_ints(rows.iter().map(|r| r.2))),
         ])
@@ -433,7 +433,7 @@ mod tests {
     fn counted(rows: &[(&str, &str, i64)]) -> (Vec<(String, String, i64)>, Counted) {
         let (mut frame, texts) = versions(rows);
         let flanks = texts.clone();
-        let done = count_with_their_version(&mut frame, &["case"], &texts, |a, b| {
+        let done = count_with_their_version(&mut frame, &["donor"], &texts, |a, b| {
             relation_of(&[flanks[a].as_str()], &[flanks[b].as_str()])
         })
         .unwrap();
@@ -442,17 +442,17 @@ mod tests {
             column.iter().map(|c| c.clone().unwrap()).collect()
         };
         let reads = frame.ints("full_count").unwrap();
-        let rows = text("case")
+        let rows = text("donor")
             .into_iter()
             .zip(text("flank"))
             .zip(reads)
-            .map(|((case, flank), reads)| (case, flank, reads.unwrap()))
+            .map(|((donor, flank), reads)| (donor, flank, reads.unwrap()))
             .collect();
         (rows, done)
     }
 
-    fn row(case: &str, flank: &str, reads: i64) -> (String, String, i64) {
-        (case.to_string(), flank.to_string(), reads)
+    fn row(donor: &str, flank: &str, reads: i64) -> (String, String, i64) {
+        (donor.to_string(), flank.to_string(), reads)
     }
 
     #[test]

@@ -81,7 +81,7 @@ fn read_of(at: usize, gene: Option<&str>) -> String {
 /// Six donors with `copies` reads of each known allele; the last also
 /// with 30 copies of `extra`.
 fn write_plate(dir: &Path, copies: usize, extra: Option<&str>) {
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut text = String::from("well\tdonor\tname\tgenomic_sequence\n");
     let mut number = 0;
     let mut add = |donor: usize, read: &str| {
         number += 1;
@@ -561,7 +561,7 @@ fn a_spacer_of_23_bases_is_found_where_the_known_genes_show_one() {
         assert_eq!(row["post_spacer"].len(), 23);
         assert_eq!(row["pre_spacer"].len(), 12);
     }
-    let found: Vec<&str> = (rows_with(&rows, &[("case", "D1")]).iter())
+    let found: Vec<&str> = (rows_with(&rows, &[("donor", "D1")]).iter())
         .map(|row| row["sequence"].as_str())
         .collect();
     assert!(found.contains(&UNKNOWN) && found.contains(&beta[0].1) && found.contains(&beta[1].1));

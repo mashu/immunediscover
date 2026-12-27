@@ -1198,6 +1198,15 @@ started again finds that the server has another build, and says so.
 When the server cannot be asked (no network, or no answer within three
 seconds), the step starts as before: the question never holds up work.
 
+An analysis kept by version 0.17.0 or before opens as it was, but the
+tables its steps wrote name the donor `case`, where the tables of now
+have `donor` ([Names of earlier versions](columns.md#names-of-earlier-versions)).
+The page does not read such a table as if it had the new names: the
+plate and the summary of the step say that the column is called
+otherwise since 0.18.0. Run the step again, and the tables are of this
+version. What was entered in the form of a renamed option is kept under
+its new name.
+
 ## The web app on your own computer
 
 An installed program brings the page with it. One command opens it:
@@ -1207,7 +1216,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.16.0 is open at http://localhost:8765/
+immunediscover 0.18.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 
@@ -1233,7 +1242,7 @@ another port.
 ### A folder for the analyses
 
 ```
-immunediscover serve --workdir analyses
+immunediscover serve --work-dir analyses
 ```
 
 ```
@@ -1242,7 +1251,7 @@ Analyses are kept in /home/you/analyses
 Press Ctrl+C to stop.
 ```
 
-With `--workdir` the analyses are kept in a folder of the computer that
+With `--work-dir` the analyses are kept in a folder of the computer that
 serves the page, and not in the storage of the browser. The folder is
 made when it is not there. Every analysis has a folder of its own in
 it, named after the day and the time it was begun:
@@ -1340,10 +1349,11 @@ stopped server left under such names is removed when the server starts
 again.
 
 A folder belongs to one server: the server holds a lock on it (the
-hidden file `.serve.lock`, with the number of its process) for as long
+hidden file `.serve.lock`, which says that it is a lock of
+immunediscover and holds the number of its process) for as long
 as it runs, and a second server started on the folder is refused before
 it touches anything, with the number of the process of the first. Stop
-that server first, or give the second another `--workdir`. The lock of a
+that server first, or give the second another `--work-dir`. The lock of a
 server that was stopped is replaced when the next one starts.
 
 Every answer also tells the browser what the page may do, as a
@@ -1357,14 +1367,18 @@ address of the page). The page on the web carries the same policy in
 its `index.html`, since a server of static files sends no such header;
 only the part about frames cannot be said there.
 
-The server answers 64 connections at once; a further one waits until
-one of them ends. A connection that sends nothing is closed after 30
+The server answers 64 connections at once, or fewer when it may hold
+few files open (`ulimit -n`): as many as leave every connection room
+for the three files it opens at most, beside 16 for the server itself.
+With `ulimit -n 40` that is 8. A further connection waits until one of
+them ends, so that no request fails for want of a file. A connection
+that sends nothing is closed after 30
 seconds, without an answer and without a line in the terminal: browsers
-open such connections ahead and close them unused. So 64 connections
-that say nothing keep a browser waiting for 30 seconds at most. When
+open such connections ahead and close them unused. So connections that
+say nothing keep a browser waiting for 30 seconds at most. When
 the computer allows the server
-no more open files, the server says so once in its terminal and tries
-again a quarter of a second later. It also prints there, for every
+no more open files all the same, the server says so once in its
+terminal and tries again a quarter of a second later. It also prints there, for every
 request it refused or could not carry out (other than one for a file
 that is not there), the request, the status and the reason.
 
@@ -1375,7 +1389,7 @@ for a program that runs on a server: `--host 0.0.0.0` stands for every
 address the server has. Opened from another computer in this way, the
 page works on one thread and keeps no analyses, because a browser allows
 shared memory and storage only to a page of its own computer or to one
-sent over `https`. With `--workdir` the analyses are kept all the same,
+sent over `https`. With `--work-dir` the analyses are kept all the same,
 since they lie in the folder of the server.
 
 The server answers to the names it knows, and to no other: started
@@ -1388,7 +1402,7 @@ analyses (DNS rebinding). Any other name is refused with a message that
 says by which address to open the page. The port is not compared, so a
 tunnel may bring the page to another port.
 
-The server asks for no password. With `--host` and `--workdir` together,
+The server asks for no password. With `--host` and `--work-dir` together,
 everyone who can reach the address can open, change and delete the
 analyses of the folder: use the two together only on a network you
 trust. What is kept out is a page of another site that is open in the
@@ -1414,7 +1428,7 @@ ssh -L 8765:localhost:8765 name-of-the-server
 
 Either way the analysis runs in your browser, on your computer, with the
 files you give it there. The server hands out the page and, with
-`--workdir`, keeps the analyses.
+`--work-dir`, keeps the analyses.
 
 ## When to use the command line instead
 
@@ -1423,7 +1437,7 @@ files you give it there. The server hands out the page and, with
 | All cores in a current browser; one thread in private windows of some browsers ([the page says how many and why](#threads)). | All cores of the computer. |
 | At most 4 GB of memory for a step. The reads of a plate are not held in memory while a step works, so a step needs a small part of what the plate takes as text; tried with 1.8 million reads of 350 bases (splitting into donors, counting known alleles, finding new alleles). Finding new alleles needs more the more different sequences a plate holds. | The memory of the computer; the files stay on the disk. |
 | `--assign-with blast` is not offered. Of the genomes at UCSC, `search genome` reads the regions with immunoglobulin genes; a whole genome has to be a file you add. | Everything. |
-| The analysis is kept in the storage of the browser on that computer, reads larger than 200 MB only by name ([An analysis is kept](#an-analysis-is-kept)); with `serve --workdir`, in a folder of the serving computer, files up to 500 MB. | Files in a folder, and a log of every run. |
+| The analysis is kept in the storage of the browser on that computer, reads larger than 200 MB only by name ([An analysis is kept](#an-analysis-is-kept)); with `serve --work-dir`, in a folder of the serving computer, files up to 500 MB. | Files in a folder, and a log of every run. |
 
 For a first look, for teaching and for plates of ordinary size the browser
 is enough. For routine work on many plates, [install the program](install.md).

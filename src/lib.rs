@@ -25,6 +25,7 @@ pub mod io;
 pub mod logging;
 pub mod pairs;
 pub mod platform;
+pub mod renamed;
 pub mod seq;
 #[cfg(not(target_family = "wasm"))]
 pub mod serve;

@@ -176,7 +176,7 @@ fn reference_ratios(
     let mut gene_ratio = vec![None; rows.len()];
     // The donors with the reference, in any of their wells.
     let mut found: HashSet<&str> = HashSet::new();
-    let wells = groups_of(rows.iter().map(|row| (&row.well, &row.case)));
+    let wells = groups_of(rows.iter().map(|row| (&row.well, &row.donor)));
     for of_well in &wells {
         let reference_count = allele_total(of_well.iter().map(|&row| &rows[row]), |name| {
             is_reference(reference, name)
@@ -188,7 +188,7 @@ fn reference_ratios(
             .find(|&&row| rows[row].gene == reference_gene)
             .map_or(0, |&row| gene_count[row]);
         if reference_count > 0 {
-            found.extend(of_well.iter().map(|&row| rows[row].case.as_str()));
+            found.extend(of_well.iter().map(|&row| rows[row].donor.as_str()));
         }
         let relative = |value: i64, reference: i64| -> Option<f64> {
             (reference > 0).then_some(value as f64 / reference as f64)
@@ -198,7 +198,7 @@ fn reference_ratios(
             gene_ratio[row] = relative(gene_count[row], reference_gene_count);
         }
     }
-    let donors = rows.iter().map(|row| row.case.as_str());
+    let donors = rows.iter().map(|row| row.donor.as_str());
     let donors = donors.collect::<HashSet<&str>>().len();
     let without = donors - found.len();
     // Said once for the plate, not once for every donor.
@@ -236,9 +236,9 @@ mod tests {
         ];
         let rows = rows
             .iter()
-            .map(|&(well, case, name, count)| CountRow {
+            .map(|&(well, donor, name, count)| CountRow {
                 well: well.to_string(),
-                case: case.to_string(),
+                donor: donor.to_string(),
                 gene: gene_of(name).to_string(),
                 allele: name.to_string(),
                 sequence: String::new(),
@@ -260,7 +260,7 @@ mod tests {
         let text = |value: fn(&CountRow) -> &str| Column::from_strings(rows.iter().map(value));
         Frame::from_columns([
             ("well", text(|row| &row.well)),
-            ("case", text(|row| &row.case)),
+            ("donor", text(|row| &row.donor)),
             ("db_name", text(|row| &row.allele)),
             ("gene", text(|row| &row.gene)),
             ("count", Column::from_ints(rows.iter().map(|row| row.count))),

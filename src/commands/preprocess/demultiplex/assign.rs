@@ -175,7 +175,7 @@ pub(super) fn demultiplex(
             expected_errors,
         })?;
         if let Some(writers) = read_files.split.as_mut() {
-            writers.write(&well.case, record)?;
+            writers.write(&well.donor, record)?;
         }
         Ok(())
     })?;

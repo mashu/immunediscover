@@ -124,7 +124,7 @@ fn other_ends<'a>(
     // Of the versions of an allele in a donor, the one with most reads.
     let mut best: BTreeMap<(&str, &str), &CountRow> = BTreeMap::new();
     for row in rows {
-        let of_allele = best.entry((&row.case, &row.allele)).or_insert(row);
+        let of_allele = best.entry((&row.donor, &row.allele)).or_insert(row);
         if row.full_count > of_allele.full_count {
             *of_allele = row;
         }
@@ -156,7 +156,7 @@ fn other_ends<'a>(
                     side,
                     signal,
                 };
-                found.entry(end).or_default().insert(&row.case);
+                found.entry(end).or_default().insert(&row.donor);
             }
         }
     }
@@ -202,7 +202,7 @@ mod tests {
                 let (start, end) = (before.len(), before.len() + bases.len());
                 let shown = Shown {
                     well: donor.to_string(),
-                    case: donor.to_string(),
+                    donor: donor.to_string(),
                     allele: allele.to_string(),
                     parts: layout.cut(&read, start, end, sides),
                 };

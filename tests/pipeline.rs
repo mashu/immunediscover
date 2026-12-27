@@ -25,13 +25,13 @@ fn every_read_goes_to_its_donor() {
     let (dir, plate) = demultiplexed();
     let demux = table(dir.path().join("demux.tsv.gz"));
     assert_eq!(demux.nrows(), plate.reads.len());
-    let mut per_case: BTreeMap<String, usize> = BTreeMap::new();
-    for case in column(&demux, "case") {
-        *per_case.entry(case).or_default() += 1;
+    let mut of_donor: BTreeMap<String, usize> = BTreeMap::new();
+    for donor in column(&demux, "donor") {
+        *of_donor.entry(donor).or_default() += 1;
     }
-    assert_eq!(per_case.len(), DONORS);
+    assert_eq!(of_donor.len(), DONORS);
     let per_donor = plate.reads.len() / DONORS;
-    assert!(per_case.values().all(|n| *n == per_donor), "{per_case:?}");
+    assert!(of_donor.values().all(|n| *n == per_donor), "{of_donor:?}");
     // Wells are numbered by the rows of the index sheet.
     let wells: BTreeSet<String> = column(&demux, "well").into_iter().collect();
     assert_eq!(wells.len(), DONORS);
@@ -55,7 +55,7 @@ fn the_table_of_the_wells_names_the_donor_and_the_two_indices() {
     let read_wells = column(&reads, "well");
     for (row, well) in column(&wells, "well").iter().enumerate() {
         let at: usize = well.parse::<usize>().unwrap() - 1;
-        for name in ["case", "forward_index", "reverse_index"] {
+        for name in ["donor", "forward_index", "reverse_index"] {
             assert_eq!(column(&wells, name)[row], column(&sheet, name)[at]);
         }
         let count = read_wells.iter().filter(|w| *w == well).count();
@@ -95,7 +95,7 @@ fn a_row_without_indices_keeps_its_place_and_takes_no_read() {
     let mut expected = wells(&all);
     assert!(expected.remove("1"));
     assert_eq!(wells(&gap), expected);
-    assert!(!column(&gap, "case").contains(&"not-used".to_string()));
+    assert!(!column(&gap, "donor").contains(&"not-used".to_string()));
     let per_well = table(dir.path().join("gap.tsv.wells.tsv"));
     assert!(!column(&per_well, "well").contains(&"1".to_string()));
 }
@@ -274,14 +274,14 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
     let plain = table(demultiplexed_table(&dir));
     let donor_of: std::collections::HashMap<String, String> = column(&plain, "name")
         .into_iter()
-        .zip(column(&plain, "case"))
+        .zip(column(&plain, "donor"))
         .collect();
     let names = column(&with_array, "name");
-    let cases = column(&with_array, "case");
+    let donors = column(&with_array, "donor");
     let sequences = column(&with_array, "genomic_sequence");
     for (row, (name, bases)) in expected.iter().enumerate() {
         assert_eq!(&names[row], name);
-        assert_eq!(cases[row], donor_of[name.as_str()], "donor of {name}");
+        assert_eq!(donors[row], donor_of[name.as_str()], "donor of {name}");
         // The read is kept whole, with what stands before the index.
         assert!(sequences[row].ends_with(bases.as_str()));
         assert_eq!(
@@ -626,7 +626,7 @@ fn the_expected_errors_of_its_reads_stand_with_every_allele() {
     let plain = table(demultiplexed_table(&dir));
     let donor_of: std::collections::HashMap<String, String> = column(&plain, "name")
         .into_iter()
-        .zip(column(&plain, "case"))
+        .zip(column(&plain, "donor"))
         .collect();
     // Donor D01 is read well throughout; D02 has 10 bases of Q 10 at the
     // end of every read (1 expected error), D03 has 20, and so on.
@@ -688,18 +688,18 @@ fn the_expected_errors_of_its_reads_stand_with_every_allele() {
             ["expected_errors_mean", "expected_errors_median"],
             "{name}"
         );
-        let cases = column(&result, "case");
+        let donors = column(&result, "donor");
         let means = column(&result, "expected_errors_mean");
         let medians = column(&result, "expected_errors_median");
         for row in 0..result.nrows() {
-            let wanted = number_of(&cases[row]) as f64;
+            let wanted = number_of(&donors[row]) as f64;
             for value in [&means[row], &medians[row]] {
                 let value: f64 = value.parse().unwrap();
                 // The good bases add a few hundredths.
                 assert!(
                     value >= wanted && value < wanted + 0.06,
                     "{name}, row {row} of {}: {value}",
-                    cases[row]
+                    donors[row]
                 );
             }
         }
@@ -720,7 +720,7 @@ fn the_expected_errors_of_its_reads_stand_with_every_allele() {
             "graded.tsv.gz",
             "bare.tsv",
             "-c",
-            "well,case,name,genomic_sequence",
+            "well,donor,name,genomic_sequence",
         ],
     );
     run(
@@ -795,7 +795,7 @@ fn commands_agree_on_the_columns_they_share() {
     for frame in [&exact, &alleles] {
         let order: Vec<usize> = [
             "well",
-            "case",
+            "donor",
             "gene",
             "allele_name",
             "sequence",
@@ -828,7 +828,7 @@ fn commands_agree_on_the_columns_they_share() {
 
     // Every known allele of every donor: the same numbers in both tables.
     let key = |frame: &Frame| -> Vec<(String, String)> {
-        column(frame, "case")
+        column(frame, "donor")
             .into_iter()
             .zip(column(frame, "allele_name"))
             .collect()
@@ -898,13 +898,13 @@ fn the_heptamer_search_reports_per_donor_with_the_shared_columns() {
     let exact = table(dir.path().join("exact.tsv.gz"));
     let summary = table(dir.path().join("summary.tsv"));
     let hits = table(dir.path().join("hits.tsv.gz"));
-    for name in ["well", "case", "nearest_allele", "sequence", "heptamer"] {
+    for name in ["well", "donor", "nearest_allele", "sequence", "heptamer"] {
         assert!(hits.has_column(name), "{name} in the table of reads");
     }
     // One row per donor and allele, as in the exact search.
     assert_eq!(summary.nrows(), exact.nrows());
     let key = |frame: &Frame| -> Vec<(String, String)> {
-        column(frame, "case")
+        column(frame, "donor")
             .into_iter()
             .zip(column(frame, "allele_name"))
             .collect()
@@ -992,7 +992,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         .map(|(name, bases)| format!(">{name}\n{bases}\n"))
         .collect();
     std::fs::write(dir.path().join("d.fasta"), database).unwrap();
-    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
+    let mut reads = String::from("well\tdonor\tname\tgenomic_sequence\texpected_errors\n");
     let mut number = 0;
     let mut add = |donor: usize, gene: &str, expected_errors: f64| {
         for _ in 0..30 {
@@ -1039,7 +1039,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
         names[..10],
         [
             "well",
-            "case",
+            "donor",
             "gene",
             "allele_name",
             "nearest_allele",
@@ -1111,7 +1111,7 @@ fn d_genes_are_reported_in_the_table_every_command_writes() {
     // For the known D genes the columns shared with `search exact` hold
     // the same numbers.
     let key = |frame: &Frame| -> Vec<(String, String)> {
-        column(frame, "case")
+        column(frame, "donor")
             .into_iter()
             .zip(column(frame, "allele_name"))
             .collect()
@@ -1167,7 +1167,7 @@ fn a_d_gene_is_told_by_its_bases_not_by_its_signals() {
         .map(|(name, bases)| format!(">{name}\n{bases}\n"))
         .collect();
     std::fs::write(dir.path().join("d.fasta"), database).unwrap();
-    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut reads = String::from("well\tdonor\tname\tgenomic_sequence\n");
     let mut number = 0;
     let mut add = |donor: usize, before: &str, gene: &str, after: &str, count: usize| {
         for _ in 0..count {
@@ -1215,7 +1215,7 @@ fn a_d_gene_is_told_by_its_bases_not_by_its_signals() {
     let of = |name: &str| column(&found, name);
     let row_of = |donor: &str, sequence: &str| -> usize {
         let rows: Vec<usize> = (0..found.nrows())
-            .filter(|&row| of("case")[row] == donor && of("sequence")[row] == sequence)
+            .filter(|&row| of("donor")[row] == donor && of("sequence")[row] == sequence)
             .collect();
         assert_eq!(rows.len(), 1, "{donor} {sequence}");
         rows[0]
@@ -1275,7 +1275,7 @@ fn a_d_gene_is_told_by_its_bases_not_by_its_signals() {
     );
     let strict = table(dir.path().join("strict.tsv.gz"));
     assert!(!(0..strict.nrows()).any(|row| {
-        column(&strict, "case")[row] == "D02" && column(&strict, "sequence")[row] == known[1].1
+        column(&strict, "donor")[row] == "D02" && column(&strict, "sequence")[row] == known[1].1
     }));
 }
 
@@ -1623,11 +1623,11 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
         ],
     );
     let exact = table(dir.path().join("exact.tsv.gz"));
-    let found: BTreeMap<(String, String), i64> = column(&exact, "case")
+    let found: BTreeMap<(String, String), i64> = column(&exact, "donor")
         .into_iter()
         .zip(column(&exact, "allele_name"))
         .zip(column(&exact, "count"))
-        .map(|((case, allele), count)| ((case, allele), count.parse().unwrap()))
+        .map(|((donor, allele), count)| ((donor, allele), count.parse().unwrap()))
         .collect();
     // What the genotypes say: reads per database allele and donor. Reads
     // with an error do not contain the allele and are not counted.
@@ -1657,7 +1657,7 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
         .find(|path| path.is_file())
         .expect("the genotype table was written");
     let genotypes = table(path);
-    let called: BTreeMap<(String, String), String> = column(&genotypes, "case")
+    let called: BTreeMap<(String, String), String> = column(&genotypes, "donor")
         .into_iter()
         .zip(column(&genotypes, "gene"))
         .zip(column(&genotypes, "genotype"))
@@ -1688,13 +1688,13 @@ fn known_alleles_are_found_with_their_reads_and_genotypes_follow() {
 /// compared the reads with the database.
 fn check_discovery(plate: &Plate, result: &Frame) {
     let names = column(result, "allele_name");
-    let cases = column(result, "case");
+    let donors = column(result, "donor");
     let sequences = column(result, "sequence");
     let new: Vec<usize> = (0..result.nrows())
         .filter(|r| names[*r].contains("_S"))
         .collect();
     // The new allele in its three carriers, and nothing else that is new.
-    let carriers: BTreeSet<&str> = new.iter().map(|r| cases[*r].as_str()).collect();
+    let carriers: BTreeSet<&str> = new.iter().map(|r| donors[*r].as_str()).collect();
     let expected: BTreeSet<&str> = NOVEL_CARRIERS
         .iter()
         .map(|d| plate.indices[*d].2.as_str())
@@ -1708,7 +1708,7 @@ fn check_discovery(plate: &Plate, result: &Frame) {
     }
     // Every database allele of every donor is reported under its own name.
     let reported: BTreeSet<(&str, &str)> = (0..result.nrows())
-        .map(|r| (cases[r].as_str(), names[r].as_str()))
+        .map(|r| (donors[r].as_str(), names[r].as_str()))
         .collect();
     for (d, donor) in plate.genotypes.iter().enumerate() {
         for (g, copies) in donor.iter().enumerate() {
@@ -1827,7 +1827,7 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
             "sequence",
             "--name-pattern",
             "_S",
-            "--min-cases",
+            "--min-donors",
             "2",
         ],
     );
@@ -1836,14 +1836,14 @@ fn blast_discovers_the_allele_missing_from_the_database_and_keeps_its_search() {
     assert!(exported.replace('\n', "").ends_with(&plate.novel));
 }
 
-/// Rows of a discovery table as (case, sequence, name, reads), sorted.
+/// Rows of a discovery table as (donor, sequence, name, reads), sorted.
 fn discovered(result: &Frame) -> Vec<(String, String, String, String)> {
-    let mut rows: Vec<_> = column(result, "case")
+    let mut rows: Vec<_> = column(result, "donor")
         .into_iter()
         .zip(column(result, "sequence"))
         .zip(column(result, "allele_name"))
         .zip(column(result, "count"))
-        .map(|(((case, sequence), name), count)| (case, sequence, name, count))
+        .map(|(((donor, sequence), name), count)| (donor, sequence, name, count))
         .collect();
     rows.sort();
     rows
@@ -1991,7 +1991,7 @@ fn a_joined_sequence_is_judged_a_chimera_or_not_by_where_it_is_found() {
         format!(">IGHV9-1*01\n{first}\n>IGHV9-1*02\n{second}\n"),
     )
     .unwrap();
-    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut reads = String::from("well\tdonor\tname\tgenomic_sequence\n");
     let mut number = 0;
     let mut add = |donor: usize, allele: &str, count: usize| {
         for _ in 0..count {
@@ -2037,7 +2037,7 @@ fn a_joined_sequence_is_judged_a_chimera_or_not_by_where_it_is_found() {
     assert_eq!(rows.len(), 5);
     let alone = rows
         .iter()
-        .position(|&row| of("case")[row] == "D12")
+        .position(|&row| of("donor")[row] == "D12")
         .map(|at| rows.remove(at))
         .unwrap();
     for &row in &rows {
@@ -2118,7 +2118,7 @@ fn a_joined_sequence_is_judged_a_chimera_or_not_by_where_it_is_found() {
             "{}",
             of("chimera_reason")[row]
         );
-        let alone = of("case")[row] == "D12";
+        let alone = of("donor")[row] == "D12";
         assert_eq!(
             of("chimera_in_donor")[row],
             if alone { "no" } else { "yes" }
@@ -2216,7 +2216,7 @@ fn one_base_does_not_make_a_chimera() {
     let mut near = first.clone().into_bytes();
     near[112] = second.as_bytes()[112];
     let near = String::from_utf8(near).unwrap();
-    let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+    let mut rows = String::from("well\tdonor\tallele_name\tsequence\tcount\n");
     for donor in 1..=3 {
         for (name, sequence, count) in [
             ("IGHV9-1*01", &first, 500),
@@ -2315,7 +2315,7 @@ fn the_error_rate_of_the_plate_can_take_the_place_of_the_rates_of_chmmera() {
     // from it which share of the reads of its gene a sequence needed to
     // be reported.
     let rows_of = |with_copies: bool| -> String {
-        let mut rows = String::from("well\tcase\tgene\tallele_name\tsequence\tcount\n");
+        let mut rows = String::from("well\tdonor\tgene\tallele_name\tsequence\tcount\n");
         for donor in 1..=3 {
             let mut add = |name: &str, sequence: &str, count: usize| {
                 rows.push_str(&format!(
@@ -2452,13 +2452,14 @@ fn a_difference_at_the_first_base_of_an_allele_is_not_clipped() {
     let rows = discovered(&result);
     let prefix = format!("{}*01_S", plate.genes[gene].name);
     for (d, donor) in plate.genotypes.iter().enumerate() {
-        let case = &plate.indices[d].2;
+        let donor_name = &plate.indices[d].2;
         let copies: BTreeSet<&String> = donor[gene].iter().collect();
         for copy in copies {
             let found = rows
                 .iter()
-                .find(|(c, sequence, _, _)| c == case && sequence == copy);
-            let (_, _, name, _) = found.unwrap_or_else(|| panic!("{case}: allele not found whole"));
+                .find(|(c, sequence, _, _)| c == donor_name && sequence == copy);
+            let (_, _, name, _) =
+                found.unwrap_or_else(|| panic!("{donor_name}: allele not found whole"));
             assert!(name.starts_with(&prefix), "{name}");
         }
     }
@@ -2479,7 +2480,7 @@ fn align_names_the_allele_of_every_read() {
     );
     let hits = table(dir.path().join("hits.tsv.gz"));
     assert_eq!(hits.nrows(), plate.reads.len());
-    let cases = column(&hits, "case");
+    let donors = column(&hits, "donor");
     let alleles = column(&hits, "allele");
     let differences = column(&hits, "differences");
     let sequences = column(&hits, "sequence");
@@ -2491,7 +2492,7 @@ fn align_names_the_allele_of_every_read() {
     for row in 0..hits.nrows() {
         if differences[row] == "0" {
             *exact
-                .entry((cases[row].as_str(), alleles[row].as_str()))
+                .entry((donors[row].as_str(), alleles[row].as_str()))
                 .or_default() += 1;
         }
     }
@@ -2505,11 +2506,11 @@ fn align_names_the_allele_of_every_read() {
             }
         }
     }
-    for ((case, name), reads) in &expected {
+    for ((donor, name), reads) in &expected {
         // A read with a sequencing error may happen to equal the other
         // allele of the gene; never fewer than the error-free reads.
-        let found = exact.get(&(*case, name.as_str())).copied().unwrap_or(0);
-        assert!(found >= *reads, "{case} {name}: {found} of {reads}");
+        let found = exact.get(&(*donor, name.as_str())).copied().unwrap_or(0);
+        assert!(found >= *reads, "{donor} {name}: {found} of {reads}");
     }
 
     // Reads of the new allele: one difference from its nearest allele,
@@ -2524,7 +2525,7 @@ fn align_names_the_allele_of_every_read() {
         .inspect(|&row| {
             assert_eq!(alleles[row], nearest);
             assert_eq!(differences[row], "1");
-            assert!(carriers.contains(cases[row].as_str()));
+            assert!(carriers.contains(donors[row].as_str()));
         })
         .count();
     assert!(of_novel >= NOVEL_CARRIERS.len() * READS_PER_COPY);

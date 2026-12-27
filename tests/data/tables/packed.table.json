@@ -2,7 +2,7 @@
   "about": "A table packed with gzip is read like the table in it.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "allele_name",
     "count"
   ],

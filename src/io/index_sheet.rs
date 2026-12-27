@@ -15,7 +15,7 @@ use super::tsv::{read_table, ReadOptions};
 use crate::error::{Error, Result};
 
 /// The columns of the sheet, in the order they have to stand in.
-pub const INDEX_COLUMNS: [&str; 3] = ["forward_index", "reverse_index", "case"];
+pub const INDEX_COLUMNS: [&str; 3] = ["forward_index", "reverse_index", "donor"];
 
 /// The index sheet as an input of a command, for the check of the files
 /// before the work starts. It is described here because it is read here
@@ -33,7 +33,7 @@ pub fn sheet_input(path: &Path) -> Input<'_> {
 pub struct SheetRow {
     pub forward_index: String,
     pub reverse_index: String,
-    pub case: String,
+    pub donor: String,
 }
 
 impl SheetRow {
@@ -152,8 +152,8 @@ fn first_pair(
 fn donors_told_apart_by_blanks(rows: &[SheetRow]) -> Option<(usize, usize)> {
     let mut first_of: HashMap<&str, usize> = HashMap::new();
     for (at, row) in rows.iter().enumerate().filter(|(_, row)| row.is_used()) {
-        let first = *first_of.entry(row.case.trim()).or_insert(at);
-        if rows[first].case != row.case {
+        let first = *first_of.entry(row.donor.trim()).or_insert(at);
+        if rows[first].donor != row.donor {
             return Some((first, at));
         }
     }
@@ -242,10 +242,15 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
     options.delimiter = None;
     let sheet = read_table(path, &options)?;
     if sheet.names() != INDEX_COLUMNS {
+        let renamed: String = INDEX_COLUMNS
+            .iter()
+            .filter_map(|wanted| crate::renamed::column_note(wanted, sheet.names()))
+            .map(|note| format!(". {note}"))
+            .collect();
         return Err(Error::parse(
             path,
             format!(
-                "the index sheet must have exactly the columns {}, in this order; it has: {}",
+                "the index sheet must have exactly the columns {}, in this order; it has: {}{renamed}",
                 INDEX_COLUMNS.join(", "),
                 sheet.names().join(", ")
             ),
@@ -281,7 +286,7 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
         let found = SheetRow {
             forward_index: index("forward_index", "forward")?,
             reverse_index: index("reverse_index", "reverse")?,
-            case: text("case", row)?,
+            donor: text("donor", row)?,
         };
         if found.forward_index.is_empty() != found.reverse_index.is_empty() {
             let (has, lacks) = if found.forward_index.is_empty() {
@@ -298,17 +303,17 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
         }
         // A name of blanks is no name: a read of such a donor would be a
         // read without one in every later table.
-        if found.is_used() && found.case.trim().is_empty() {
+        if found.is_used() && found.donor.trim().is_empty() {
             return Err(fault(
                 row,
-                "has indices but no donor: write the name of the donor into the column case, or leave the indices empty for a well that is not used".to_string(),
+                "has indices but no donor: write the name of the donor into the column donor, or leave the indices empty for a well that is not used".to_string(),
             ));
         }
         rows.push(found);
     }
     // Blank lines at the end of the file are no wells.
     while rows.last().is_some_and(|row| {
-        row.forward_index.is_empty() && row.reverse_index.is_empty() && row.case.is_empty()
+        row.forward_index.is_empty() && row.reverse_index.is_empty() && row.donor.is_empty()
     }) {
         rows.pop();
     }
@@ -319,8 +324,8 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
                 "rows {} and {} of the index sheet have the donors '{}' and '{}', which differ only in blanks before or after the name. They would be two donors in every table: write the name of one donor the same way in all its wells",
                 first + 1,
                 second + 1,
-                rows[first].case,
-                rows[second].case
+                rows[first].donor,
+                rows[second].donor
             ),
         ));
     }
@@ -347,14 +352,14 @@ pub fn read_sheet(path: &Path) -> Result<Vec<SheetRow>> {
 mod tests {
     use super::*;
 
-    const HEADER: &str = "forward_index\treverse_index\tcase\n";
+    const HEADER: &str = "forward_index\treverse_index\tdonor\n";
 
     /// `D1` in one well and `D1 ` in another were two donors, without a
     /// word: an allele of one donor was then one seen in two.
     #[test]
     fn two_donors_that_differ_only_in_a_blank_are_refused() {
-        for case in ["D1 ", " D1", "D1\u{a0}"] {
-            let said = sheet(&format!("AAAA\tCCCC\tD1\nGGGG\tTTTT\t{case}\n"))
+        for donor in ["D1 ", " D1", "D1\u{a0}"] {
+            let said = sheet(&format!("AAAA\tCCCC\tD1\nGGGG\tTTTT\t{donor}\n"))
                 .unwrap_err()
                 .to_string();
             assert!(said.contains("rows 1 and 2"), "{said}");
@@ -381,8 +386,8 @@ mod tests {
         }
     }
 
-    fn cases(rows: &[SheetRow]) -> Vec<&str> {
-        rows.iter().map(|row| row.case.as_str()).collect()
+    fn donors(rows: &[SheetRow]) -> Vec<&str> {
+        rows.iter().map(|row| row.donor.as_str()).collect()
     }
 
     /// The well is the place of the row: a blank line and a row without
@@ -394,21 +399,21 @@ mod tests {
             let rows = sheet(&format!("AACC\tGGTT\tD1\n{unused}CCAA\tTTGG\tD3\n\n\n")).unwrap();
             assert_eq!(rows.len(), 3, "{unused:?}");
             assert!(rows[0].is_used() && !rows[1].is_used() && rows[2].is_used());
-            assert_eq!(rows[2].case, "D3");
+            assert_eq!(rows[2].donor, "D3");
         }
         // A sheet that ends without a line break, and one of blank lines only.
-        assert_eq!(cases(&sheet("AACC\tGGTT\tD1").unwrap()), ["D1"]);
+        assert_eq!(donors(&sheet("AACC\tGGTT\tD1").unwrap()), ["D1"]);
         assert!(sheet("\n\n").unwrap().is_empty());
     }
 
     /// Nothing in the sheet is a number or a truth value: the cells are
     /// taken as they are written, indices in upper case.
     #[test]
-    fn cells_are_text_and_indices_are_read_in_upper_case() {
+    fn cells_are_text_and_indices_are_read_in_upper_donor() {
         let rows = sheet("aacc\tGgTt\t007\nACGW\tNNTT\ttrue\n").unwrap();
         assert_eq!(rows[0].forward_index, "AACC");
         assert_eq!(rows[0].reverse_index, "GGTT");
-        assert_eq!(cases(&rows), ["007", "true"]);
+        assert_eq!(donors(&rows), ["007", "true"]);
         assert_eq!(rows[1].forward_index, "ACGW");
     }
 
@@ -546,7 +551,7 @@ mod tests {
             let read = read_sheet(&path);
             if start.trim_start_matches('\u{feff}').is_empty() {
                 let rows = read.unwrap_or_else(|error| panic!("{separator:?}: {error}"));
-                assert_eq!(cases(&rows), ["D1", "", "D3"], "{start:?} {separator:?}");
+                assert_eq!(donors(&rows), ["D1", "", "D3"], "{start:?} {separator:?}");
                 assert!(rows[0].is_used() && !rows[1].is_used() && rows[2].is_used());
             } else {
                 let said = read.unwrap_err().to_string();
@@ -565,7 +570,7 @@ mod tests {
             .map(|(at, (forward, reverse))| SheetRow {
                 forward_index: forward.to_string(),
                 reverse_index: reverse.to_string(),
-                case: format!("D{}", at + 1),
+                donor: format!("D{}", at + 1),
             })
             .collect()
     }

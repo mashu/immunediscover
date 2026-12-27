@@ -101,7 +101,7 @@ mod tests {
     /// Bases in lower case are the same bases: both layouts give them in
     /// upper case.
     #[test]
-    fn bases_are_read_in_upper_case() {
+    fn bases_are_read_in_upper_donor() {
         let (fastq, _) = reads_of("@r1\nacgtN\n+\nIIIII\n");
         let (fasta, _) = reads_of(">r1\nacgtn\n");
         assert_eq!(fastq[0].sequence, "ACGTN");

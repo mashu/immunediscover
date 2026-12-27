@@ -27,10 +27,10 @@ const highest = (rows, value) => rows.reduce((best, row) => (value(row) > value(
 /**
  * One row for every sequence of a well: the version of the bases beside
  * it that most reads show stands for the sequence. `rows` are records
- * (tables.js) with `well`, `case`, `allele_name` and, where the table
+ * (tables.js) with `well`, `donor`, `allele_name` and, where the table
  * has it, `flank_index`, the rank of the version.
  */
-export const onePerWell = (rows) => gathered(rows, (row) => [row.well, row.case, row.allele_name])
+export const onePerWell = (rows) => gathered(rows, (row) => [row.well, row.donor, row.allele_name])
   .map((versions) => highest(versions, (row) => -(numberOf(row.flank_index) ?? 1)));
 
 /**
@@ -38,7 +38,7 @@ export const onePerWell = (rows) => gathered(rows, (row) => [row.well, row.case,
  * of it, with the reads of all its wells in `count` and
  * `absorbed_reads`.
  */
-export const onePerDonor = (rows) => gathered(onePerWell(rows), (row) => [row.case, row.allele_name]).map((wells) => {
+export const onePerDonor = (rows) => gathered(onePerWell(rows), (row) => [row.donor, row.allele_name]).map((wells) => {
   const best = highest(wells, (row) => numberOf(row.count) ?? 0);
   if (wells.length === 1) return best;
   const sum = (column) => (best[column] === undefined ? undefined : String(wells.reduce((total, row) => total + (numberOf(row[column]) ?? 0), 0)));

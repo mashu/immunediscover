@@ -116,10 +116,10 @@ Exactly three columns, in this order:
 |---|---|
 | `forward_index` | Index sequence at the start of the read. |
 | `reverse_index` | Index sequence at the end of the read. |
-| `case` | Donor identifier. Free text; it is carried into every later table. |
+| `donor` | Donor identifier. Free text; it is carried into every later table. |
 
 ```
-forward_index	reverse_index	case
+forward_index	reverse_index	donor
 TTGGAAATAG	CAACGGGCAC	D1
 ACCTGGTTCA	GGTACATTGC	D2
 ```
@@ -127,6 +127,10 @@ ACCTGGTTCA	GGTACATTGC	D2
 The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
+
+Up to version 0.17.0 the third column was called `case`. A sheet with
+that name is refused with what it is called now: write `donor` in its
+first line ([Names of earlier versions](columns.md#names-of-earlier-versions)).
 
 Save the sheet as tab-separated text, as above, or as comma-separated
 text (CSV): when the first line of the sheet holds no tab, its cells
@@ -136,13 +140,13 @@ comma (`"Smith, J"`), with two quotes for a quote inside it. In a
 tab-separated sheet a quote is a character of the cell, as in every
 table.
 
-**The same donor in two wells.** Two rows with the same `case` are two
+**The same donor in two wells.** Two rows with the same `donor` are two
 wells of one donor. What that means is the same in every command:
 
 - What is measured is measured in the well: the reads of a sequence,
   its `ratio`, `copies` and `evidence`, and the read quality are those
   of one well, and the tables have a row for each well.
-- Where donors are counted or compared, a donor is a `case`: the two
+- Where donors are counted or compared, a donor is a name in `donor`: the two
   wells are one donor in `donors_seen`, `carriers` and `segregates`, in
   the donors that `analyze chimera` counts, and in `analyze
   haplotypes`. `analyze genotype` gives the donor the reads of both
@@ -228,7 +232,7 @@ Written by `preprocess demultiplex`; used by `search exact`,
 | Column | Content |
 |---|---|
 | `well` | Well number (row of the index sheet). |
-| `case` | Donor identifier. |
+| `donor` | Donor identifier. |
 | `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read. |
 | `expected_errors` | The expected number of errors of the read; may be empty or missing. `search exact` and `discover alleles` summarise it per row of their tables ([how well a sequence was read](discover-alleles.md#how-well-a-sequence-was-read)). |
@@ -351,7 +355,7 @@ IGHV1-2*02	0.6
 ```
 
 - `--allele-thresholds`: allele names with the minimum `allele_share_of_gene` each must reach. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`.
-- `--gene-thresholds`: gene names with the minimum `gene_share_of_case` each must reach.
+- `--gene-thresholds`: gene names with the minimum `gene_share_of_donor` each must reach.
 
 In both tables the name of a gene stands for all its alleles, and the
 name of an allele for that allele alone; an allele that is listed itself
@@ -431,10 +435,10 @@ genome with other names is seen at once.
 ## Tables for `analyze`
 
 - `analyze haplotypes`: any table with a donor column and an allele
-  column (defaults `case` and `allele_name`, as in the tables of
+  column (defaults `donor` and `allele_name`, as in the tables of
   `search exact` and `discover alleles`).
 - `analyze chimera`: the output of `discover alleles`, or any table
-  with the columns `case`, `allele_name`, `sequence` and `count`
+  with the columns `donor`, `allele_name`, `sequence` and `count`
   (`well` is used when it is there). With `--error-rate-from-plate`
   the table must also show from which share of the reads of its gene on
   a sequence was reported: it needs the column `ratio`, or else `gene`,

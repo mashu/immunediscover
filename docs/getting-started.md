@@ -93,12 +93,12 @@ The index sheet has three columns, in this order, with these names in the
 first line:
 
 ```
-forward_index	reverse_index	case
+forward_index	reverse_index	donor
 TTGGAAATAG	CAACGGGCAC	D1
 ACCTGGTTCA	GGTACATTGC	D2
 ```
 
-`case` is your name for the donor; it is carried into every later table.
+`donor` holds your name for the donor; it is carried into every later table.
 
 ```
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
@@ -218,7 +218,7 @@ Write the sequences that are not in the database, and were found in at
 least two donors, to a FASTA file:
 
 ```
-immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-donors 2
 ```
 
 `--not-in IGHV.fasta` leaves out every sequence that the database
@@ -231,7 +231,7 @@ the file can be added to the database in step 6
 Open `novel.fasta` and see whether the number of sequences is what you
 expected from the table: the rows whose `allele_name` is not their
 `nearest_allele`, counted by sequence. A sequence that one donor has is more
-often an error than an allele, so `--min-cases 2` leaves it out. Where it is
+often an error than an allele, so `--min-donors 2` leaves it out. Where it is
 an allele, that donor will look homozygous for the gene, with
 [`copies`](commands.md#analyze-genotype) near 1; add the sequence by hand
 when you are sure of it. If the command warns that a

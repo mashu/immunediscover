@@ -376,7 +376,7 @@ mod tests {
         assert_eq!(earlier.program, "immunediscover 0.12.0");
         assert_eq!(earlier.wrote["out.tsv.gz"], ("def".to_string(), 9));
         // A file that is no record is none.
-        std::fs::write(&path, "case\tcount\nD1\t5\n").unwrap();
+        std::fs::write(&path, "donor\tcount\nD1\t5\n").unwrap();
         assert_eq!(read_record(&path), None);
         assert_eq!(read_record(&dir.path().join("none.run.tsv")), None);
     }

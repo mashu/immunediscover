@@ -117,7 +117,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn records_are_read_in_the_order_of_the_file_with_their_bases_in_upper_case() {
+    fn records_are_read_in_the_order_of_the_file_with_their_bases_in_upper_donor() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("r.fastq");
         let records = vec![

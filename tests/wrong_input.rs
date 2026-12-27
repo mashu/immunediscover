@@ -193,7 +193,7 @@ fn folder() -> tempfile::TempDir {
     };
     write(
         "reads.tsv",
-        b"well\tcase\tname\tgenomic_sequence\nA1\tD1\tr1\tACGTACGTACGTACGTACGT\n",
+        b"well\tdonor\tname\tgenomic_sequence\nA1\tD1\tr1\tACGTACGTACGTACGTACGT\n",
     );
     write("alleles.fa", b">IGHV1-1*01\nACGTACGTACGT\n");
     write("genome.fa", b">chr14\nACGTACGTACGTACGTACGTACGT\n");
@@ -201,7 +201,7 @@ fn folder() -> tempfile::TempDir {
     write("reads2.fq", b"@r1\nACGTACGT\n+\nIIIIIIII\n");
     write(
         "indices.tsv",
-        b"forward_index\treverse_index\tcase\nACGT\tTTGG\tD1\n",
+        b"forward_index\treverse_index\tdonor\nACGT\tTTGG\tD1\n",
     );
     write(
         "candidates.tsv",
@@ -209,11 +209,11 @@ fn folder() -> tempfile::TempDir {
     );
     write(
         "found.tsv",
-        b"case\tallele_name\tgene\tcount\nD1\tIGHV1-1*01\tIGHV1-1\t30\n",
+        b"donor\tallele_name\tgene\tcount\nD1\tIGHV1-1*01\tIGHV1-1\t30\n",
     );
     write("sequences.tsv", b"allele_name\tseq\nx\tACGT\n");
     write("other.tsv", b"a\tb\n1\t2\n");
-    write("header.tsv", b"well\tcase\tname\tgenomic_sequence\n");
+    write("header.tsv", b"well\tdonor\tname\tgenomic_sequence\n");
     write("empty.txt", b"");
     write("words.txt", b"these are just words\n");
     write("binary.dat", &[0, 159, 146, 150, 0, 1, 2, 3]);
@@ -275,7 +275,7 @@ fn faults(slot: Slot) -> Vec<(&'static str, &'static str)> {
             ),
             (
                 "other.tsv",
-                "the columns well, case, name, genomic_sequence are missing",
+                "the columns well, donor, name, genomic_sequence are missing",
             ),
             ("other.tsv", "The table has: a, b"),
             ("other.tsv", "immunediscover preprocess demultiplex"),
@@ -842,7 +842,7 @@ fn a_pattern_that_is_none_is_refused_before_any_file_is_opened() {
             "no.fq",
             "no.tsv",
             "out.tsv",
-            "--case-pattern",
+            "--donor-pattern",
         ],
         &[
             "search",
@@ -1087,7 +1087,7 @@ fn faults_inside_a_file_are_reported_with_their_place() {
     // A read without a sequence.
     write(
         "gap.tsv",
-        "well\tcase\tname\tgenomic_sequence\nA1\tD1\tr1\tACGT\nA1\tD1\tr2\t\n",
+        "well\tdonor\tname\tgenomic_sequence\nA1\tD1\tr1\tACGT\nA1\tD1\tr2\t\n",
     );
     let said = refused(
         dir.path(),
@@ -1137,7 +1137,7 @@ fn faults_inside_a_file_are_reported_with_their_place() {
         &said,
         &[
             "found.tsv: there is no column 'allele_nmae'. Did you mean 'allele_name'?",
-            "The table has the columns: case, allele_name, gene, count",
+            "The table has the columns: donor, allele_name, gene, count",
         ],
     );
 
@@ -1285,4 +1285,116 @@ fn a_missing_blast_is_reported_at_the_start_with_the_way_out() {
         !dir.path().join(".immunediscover").exists(),
         "no work folder is made"
     );
+}
+
+/// Tables and command lines of version 0.17.0 or before: a column or an
+/// option under its old name is refused with the name it has now, and
+/// with how to go on. Nothing is read as if it had the new name.
+#[test]
+fn names_of_an_earlier_version_are_refused_with_the_names_of_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let write = |name: &str, content: &str| std::fs::write(at.join(name), content).unwrap();
+    write(
+        "reads.tsv",
+        "well\tcase\tname\tgenomic_sequence\n1\tD1\tr1\tACGTACGTACGTACGTACGT\n",
+    );
+    write(
+        "found.tsv",
+        "well\tcase\tgene\tallele_name\tsequence\tcount\n1\tD1\tIGHV1-1\tIGHV1-1*01\tACGT\t30\n",
+    );
+    write(
+        "indices.tsv",
+        "forward_index\treverse_index\tcase\nACGT\tTTGG\tD1\n",
+    );
+    write("db.fasta", ">IGHV1-1*01\nACGTACGTACGTACGTACGT\n");
+    write(
+        "R1.fastq",
+        "@r1\nACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIII\n",
+    );
+    let note = "The column 'case' is called 'donor' since immunediscover 0.18.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file";
+    for arguments in [
+        &["search", "exact", "reads.tsv", "db.fasta", "out.tsv"][..],
+        &["search", "nearest", "reads.tsv", "db.fasta", "out.tsv"],
+        &["analyze", "genotype", "found.tsv", "out.tsv"],
+        &[
+            "table",
+            "to-fasta",
+            "found.tsv",
+            "out.fasta",
+            "--min-donors",
+            "2",
+        ],
+        &["table", "exclude", "found.tsv", "out.tsv", "--donors", "D1"],
+        &[
+            "preprocess",
+            "demultiplex",
+            "R1.fastq",
+            "indices.tsv",
+            "out.tsv",
+        ],
+    ] {
+        let said = refused(at, 1, arguments);
+        assert_says(&said, &[note]);
+    }
+    for (arguments, old, new) in [
+        (
+            &[
+                "analyze",
+                "genotype",
+                "found.tsv",
+                "out.tsv",
+                "--case-column",
+                "case",
+            ][..],
+            "--case-column",
+            "--donor-column",
+        ),
+        (
+            &[
+                "preprocess",
+                "demultiplex",
+                "R1.fastq",
+                "indices.tsv",
+                "out.tsv",
+                "--case-pattern=D",
+            ],
+            "--case-pattern",
+            "--donor-pattern",
+        ),
+        (
+            &[
+                "table",
+                "to-fasta",
+                "found.tsv",
+                "out.fasta",
+                "--min-cases",
+                "2",
+            ],
+            "--min-cases",
+            "--min-donors",
+        ),
+        (
+            &[
+                "search",
+                "exact",
+                "reads.tsv",
+                "db.fasta",
+                "out.tsv",
+                "--min-case-median-ratio",
+                "0",
+            ],
+            "--min-case-median-ratio",
+            "--min-donor-median-ratio",
+        ),
+        (&["serve", "--workdir", "kept"], "--workdir", "--work-dir"),
+    ] {
+        let said = refused(at, 2, arguments);
+        assert_says(
+            &said,
+            &[&format!(
+                "tip: '{old}' is called '{new}' since immunediscover 0.18.0"
+            )],
+        );
+    }
 }

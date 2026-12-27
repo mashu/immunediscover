@@ -36,7 +36,7 @@ pub struct ExactParams {
     pub alleles: PathBuf,
     pub output: PathBuf,
     pub search: ExactSearchSettings,
-    pub min_case_median_ratio: f64,
+    pub min_donor_median_ratio: f64,
     pub min_allele_median_ratio: f64,
     pub min_gene_median_ratio: f64,
     pub reference_genes: Vec<String>,
@@ -44,7 +44,7 @@ pub struct ExactParams {
     pub max_reads: usize,
     /// TSV (`name`, `ratio`) of per-allele/gene minimum `allele_share_of_gene`.
     pub allele_thresholds: Option<PathBuf>,
-    /// TSV (`name`, `ratio`) of per-allele/gene minimum `gene_share_of_case`.
+    /// TSV (`name`, `ratio`) of per-allele/gene minimum `gene_share_of_donor`.
     pub gene_thresholds: Option<PathBuf>,
     /// The rule of the command line for a share that is typed as an
     /// option: the shares of the two tables above are held to it.
@@ -84,7 +84,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
         say_nothing(nothing, &ready.settings)?;
     }
     let mut counts = found.counts.clone();
-    counts.sort_by(|a, b| (&a.case, &a.allele, &a.well).cmp(&(&b.case, &b.allele, &b.well)));
+    counts.sort_by(|a, b| (&a.donor, &a.allele, &a.well).cmp(&(&b.donor, &b.allele, &b.well)));
     // What was found, before the filters on the plate columns: how well
     // each gene amplified.
     let gene_prefix = params.gene_prefix.as_deref();
@@ -101,7 +101,7 @@ pub fn run(params: &ExactParams) -> Result<()> {
             .is_some()
             .then_some(&ready.settings.allele_thresholds),
         gene_thresholds: ready.gene_thresholds.as_ref(),
-        min_case_median_ratio: params.min_case_median_ratio,
+        min_donor_median_ratio: params.min_donor_median_ratio,
         min_allele_median_ratio: params.min_allele_median_ratio,
         min_gene_median_ratio: params.min_gene_median_ratio,
     };
@@ -218,7 +218,7 @@ fn reported(
     if let Some(path) = &params.spill_output {
         let reported = counts
             .iter()
-            .map(|row| (row.case.clone(), row.allele.clone()))
+            .map(|row| (row.donor.clone(), row.allele.clone()))
             .collect();
         let path = always_gz(path);
         write_tsv_gz(&path, &spill.evidence(&reported)?)?;

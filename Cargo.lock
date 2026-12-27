@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "immunediscover"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "aho-corasick",
  "chrono",
@@ -396,6 +396,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rayon",
+ "rustix",
  "serde_json",
  "tempfile",
  "thiserror",

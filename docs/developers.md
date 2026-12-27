@@ -674,6 +674,61 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       tell.
     - **Checks.** `scripts/check-genomic.py` holds the whole program
       against made-up plates of sixteen kinds of genes.
+- **0.18.0**: one name for the donor in every table and every option,
+  and the faults that were left.
+    - **Columns.** The tables called the donor `case` in some columns and
+      `donor` in others; it is `donor` everywhere now, in the tables the
+      program and the page write and in those they read, the index sheet
+      and the table of the reads included: `case` is `donor`,
+      `case_count` is `donor_count`, `other_case` is `other_donor`, and
+      `case` became `donor` in the columns of the plate
+      (`gene_share_of_donor`, `cross_donor_median_count`,
+      `donor_to_cross_donor_median_ratio`, …). The whole list is in
+      [Names of earlier versions](columns.md#names-of-earlier-versions)
+      and in `renamed.rs`.
+    - **Options.** `--case-column` is `--donor-column`, `--case-pattern`
+      `--donor-pattern`, `--min-cases` `--min-donors` and
+      `--min-case-median-ratio` `--min-donor-median-ratio`; `serve
+      --workdir` is `serve --work-dir`, as in `discover alleles` and
+      `ki-check`. An option of an earlier version is refused with its new
+      name; none is taken for the other.
+    - **Tables of earlier versions.** A command that needs a column under
+      its new name and finds it under the old one stops and says so,
+      with how to go on: make the table again, or rename the column in
+      its first line (`renamed::column_note`, used by the message of a
+      missing column, the check of the files before the work and the
+      index sheet). A column that a command reads when it is there is
+      looked for in the same way (`Frame::has_column_as_named_now`), so
+      that `search nearest` does not take a table of reads of 0.17.0 for
+      one without donors. The page reads no table with a column under its
+      old name (`renamedNote` in `tables.js`), and has the list from
+      docs/columns.md, which `tests/guide.rs` holds to the program's.
+      What `discover alleles` stored in its work folder and the record of
+      a run are not used by a program built from other sources, so they
+      are made anew. The page keeps what was entered in the form of a
+      renamed option under its new name (`namedNow` in `keeping.js`).
+    - **The same files under other names.** A run whose files are
+      named otherwise is the same run: `./plate.fastq` is
+      `plate.fastq`, and a command line is compared by the files its
+      words name (`record::noting`). A result that is always written
+      compressed is named without `.gz` (`io::path::without_gz`), so
+      `exact.tsv` and `exact.tsv.gz` are one result with one record,
+      and a run under the other name finds it already there. Before,
+      it computed everything again, and the other record stayed
+      beside a result it might no longer describe.
+    - **Locks.** A lock says on its first line that it is a lock of
+      immunediscover. A file of the user's under the name of a lock is
+      left as it is, even when it holds nothing but the number of a
+      process that is gone; before, it was taken for a lock left
+      behind and removed. A lock that a killed run of an earlier
+      version left holds only a number, and has to be removed by hand
+      once: the message says so.
+    - **`serve` under a small limit of open files.** It answers as
+      many connections at once as its limit of open files leaves room
+      for (three files each). Under `ulimit -n 40`, twenty browsers
+      that send a file at once are all written, one after the other;
+      before, some were answered with an error because no file could
+      be opened.
 
 ## Building and testing
 
@@ -768,7 +823,7 @@ the files of the page, so a tab that was open while another build was
 started tells so, as on the web. The command is left out of the build
 for the browser.
 
-With `--workdir` the server also keeps the analyses (`serve/folder.rs`).
+With `--work-dir` the server also keeps the analyses (`serve/folder.rs`).
 The page stores an analysis through a folder with five operations
 (`kept.js`: names, a folder below, read, write, remove); `ServedFolder`
 does them against addresses below `workdir/` (`GET` of a folder lists
@@ -1242,6 +1297,8 @@ src/
               (sequences outside the database that take the place of the
               alleles of a gene)
   platform.rs what differs when the program runs in a browser tab
+  renamed.rs  the columns and options that 0.18.0 renamed, and what is
+              said where an old name is met; uses no other module
   check/      the KI check: layout (the files of the check folder),
               allele_recovery (which held-out alleles were found),
               verdict (the table and PASS or FAIL), and the evidence
@@ -1296,7 +1353,7 @@ tests/
   serve.rs    `immunediscover serve`: what a program without the page
               says, and, with the feature `serve`, that every file of
               the page is served as it is in web/ and that analyses are
-              kept in the folder of `--workdir` (run where the page is
+              kept in the folder of `--work-dir` (run where the page is
               tested, after the program for the browser was built)
   run_log.rs  the log of a run and the colours, end to end
   wrong_input.rs
@@ -1364,7 +1421,9 @@ Design rules followed throughout:
   command. Each command has a one-line summary, option groups under
   headings where there are many, and an example. Names from before 0.6.0
   (those of immunediscover.jl) are not accepted and not translated: the
-  help is where the names are. Tests in `cli/mod.rs` hold the rules.
+  help is where the names are. The columns and options that 0.18.0
+  renamed are refused with their new name (`renamed.rs`), and none is
+  read under the other. Tests in `cli/mod.rs` hold the rules.
 - **Charts show what a person should notice, and only that.** A chart
   (`logging::chart::Bars`) is drawn on a terminal, written as plain
   lines elsewhere, and always written to the log. There are five: what
@@ -1698,7 +1757,7 @@ and the twelfth is listed in `<output>.flank-split.tsv.gz`. One row is
 no allele of its donor: a join of the donor's two alleles of a gene, in
 six reads, which the plate holds as a PCR chimera. The evidence columns
 say what it is (`relation` join of two, `carriers` 0, `evidence` 0),
-and the export of the next step (`table to-fasta --min-cases 2`) leaves
+and the export of the next step (`table to-fasta --min-donors 2`) leaves
 it out. After that step, `search exact` and `analyze genotype` give the
 true genotype for 1,429 of 1,440 pairs of donor and gene; the eleven
 others lack an allele with fewer than five reads, or, once, with five

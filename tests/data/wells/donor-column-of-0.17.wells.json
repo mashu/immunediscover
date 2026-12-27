@@ -1,0 +1,5 @@
+{
+  "about": "A sheet of version 0.17.0 or before names the column of the donors case. It is refused with what that column is called now, as every table of an earlier version is.",
+  "refused": true,
+  "cause": "renamed-column"
+}

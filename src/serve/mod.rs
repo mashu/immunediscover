@@ -51,9 +51,45 @@ impl Default for Limits {
             patience: PATIENCE,
             // 500 MB in a little over four hours.
             slowest: 32 * 1024,
-            // A browser opens six connections to a server at most.
-            connections: 64,
+            connections: connections_for(open_files_allowed()),
         }
+    }
+}
+
+/// The most connections that are answered at once. A browser opens six
+/// connections to a server at most.
+const MOST_CONNECTIONS: usize = 64;
+
+/// The files a connection holds open at once at most: its own, the file
+/// that arrives, and the file it replaces, which is read to be compared
+/// (`folder.rs`).
+const FILES_OF_A_CONNECTION: u64 = 3;
+
+/// The files the server keeps open beside its connections: the standard
+/// streams, the address it listens on, the lock of its folder, and the
+/// folders that are open while one is removed.
+const FILES_OF_THE_SERVER: u64 = 16;
+
+/// How many connections are answered at once when the process may hold
+/// `allowed` files open: as many as leave every one of them room for the
+/// files it opens, so that no request fails for want of one and no
+/// connection waits to be accepted while places seem free. One at least.
+fn connections_for(allowed: u64) -> usize {
+    let room = allowed.saturating_sub(FILES_OF_THE_SERVER) / FILES_OF_A_CONNECTION;
+    usize::try_from(room).map_or(MOST_CONNECTIONS, |room| room.clamp(1, MOST_CONNECTIONS))
+}
+
+/// How many files the process may hold open (`ulimit -n`).
+fn open_files_allowed() -> u64 {
+    #[cfg(unix)]
+    {
+        rustix::process::getrlimit(rustix::process::Resource::Nofile)
+            .current
+            .unwrap_or(u64::MAX)
+    }
+    #[cfg(not(unix))]
+    {
+        u64::MAX
     }
 }
 
@@ -67,7 +103,7 @@ pub struct Params {
     pub port: u16,
     /// A folder of this computer that the page keeps its analyses in,
     /// instead of the storage of each browser.
-    pub workdir: Option<PathBuf>,
+    pub work_dir: Option<PathBuf>,
 }
 
 /// What is served: the page, and the folder for its analyses when there
@@ -89,7 +125,7 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
              with: scripts/web-app.sh build, then cargo build --release --features serve",
         )
     })?;
-    let folder = params.workdir.as_deref().map(Folder::open).transpose()?;
+    let folder = params.work_dir.as_deref().map(Folder::open).transpose()?;
     // The page learns from notes in it which version it is, and where its
     // analyses are kept.
     let of_page = version_of(files, crate::io::record::BUILD);
@@ -704,6 +740,29 @@ mod tests {
             assert_eq!(status_of(&said), status, "{said}");
         }
         assert_eq!(kept_in(scratch.path()), 0);
+    }
+
+    /// The connections answered at once leave room for the files every
+    /// one of them opens, under whatever number of open files the
+    /// process is allowed.
+    #[test]
+    fn connections_leave_room_for_the_files_they_open() {
+        assert_eq!(connections_for(u64::MAX), MOST_CONNECTIONS);
+        assert_eq!(connections_for(1024), MOST_CONNECTIONS);
+        assert_eq!(connections_for(256), MOST_CONNECTIONS);
+        assert_eq!(connections_for(40), 8);
+        assert_eq!(connections_for(16), 1);
+        assert_eq!(connections_for(0), 1);
+        for allowed in 0..400 {
+            let connections = connections_for(allowed) as u64;
+            assert!(
+                connections == 1
+                    || FILES_OF_THE_SERVER + connections * FILES_OF_A_CONNECTION <= allowed,
+                "{allowed}"
+            );
+        }
+        let allowed = open_files_allowed();
+        assert_eq!(Limits::default().connections, connections_for(allowed));
     }
 
     /// Connections are limited, and one that does not send its head in

@@ -277,7 +277,7 @@ def main():
     (OUT / "plate.fastq.gz").write_bytes(fastq.getvalue())
 
     with open(OUT / "indices.tsv", "w") as out:
-        out.write("forward_index\treverse_index\tcase\n")
+        out.write("forward_index\treverse_index\tdonor\n")
         for well in wells:
             forward, reverse = indices[well]
             name = f"blank-{well:02d}" if well in EMPTY_WELLS else f"donor-{well:02d}"

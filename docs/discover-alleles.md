@@ -516,7 +516,7 @@ the V genes decides how many errors get into the table. No new allele with
 |---|---|---|---|---|---|
 | False rows in the table: IGHV, two plates | 22, 6 | 4, 1 | 1, 1 | 0, 0 | 0, 0 |
 | False rows in the table: TRAV, two plates | 29, 19 | 5, 2 | 2, 1 | 0, 1 | 0, 0 |
-| False sequences that two donors have (`table to-fasta --min-cases 2`), all four plates | 8 of 56 | 1 of 49 | 0 of 48 | 0 of 48 | 0 of 48 |
+| False sequences that two donors have (`table to-fasta --min-donors 2`), all four plates | 8 of 56 | 1 of 49 | 0 of 48 | 0 of 48 | 0 of 48 |
 
 The column `evidence` was below 1 in all 12 false rows of the preset, and in
 10 of the 281 rows of true new alleles.
@@ -737,14 +737,14 @@ table of sequences; the shared columns are defined once, in
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. `nearest_allele`, `gene` and `db_distance` describe the sequence without its flanks (step 5): a sequence that is a piece of a known allele is a sequence of its own, with the bases it lacks counted in `db_distance`. |
+| `well`, `donor`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). **`allele_name` is the column to look at first**: a database name, or `<nearest allele>_S<digits>` for a sequence that is not in the database. `sequence` is what to export as a new allele; `db_distance` 0 means a known allele. `nearest_allele`, `gene` and `db_distance` describe the sequence without its flanks (step 5): a sequence that is a piece of a known allele is a sequence of its own, with the bases it lacks counted in `db_distance`. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). `count` are the reads of the sequence in any surroundings, `full_count` those in the surroundings of this row. Only `flank_index` 1 appears unless `--flank-variants` is raised. |
 | `absorbed_reads`, `absorbed_sequences` | With `--absorb-errors` only: of the reads in `count`, those that show the sequence with one further difference, and the number of different such read sequences. `count` minus `absorbed` are the reads that show the sequence as it is. |
 | `sequence_with_flanks` | The sequence with its surroundings, as found in the reads. |
 | `differences_with_flanks` | Differences between `sequence_with_flanks` and the sequence the reads were matched to: an allele with its recorded surroundings. That allele is usually, but not always, `nearest_allele`: of the alleles of one gene, the flanks have a say in the match and none in the name. |
 | `db_length` | Length of the database allele. |
 | `relative_length` | Length of `sequence` relative to `db_length` (`--min-relative-length`). |
-| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate), over the sequences reported. |
+| `gene_count`, `donor_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate), over the sequences reported. |
 | `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence), explained in [Evidence columns](evidence.md). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality): how well the reads behind this row were read. See [how well a sequence was read](#how-well-a-sequence-was-read). Empty when the reads table has no `expected_errors`. |
 
@@ -768,7 +768,7 @@ rows of the table, for example as a histogram, with the sequences that
 are not in the database (`_S` in `allele_name`) in another colour. Most
 rows fall into one group; look at the rows to its right.
 
-| allele_name | case | full_count | expected_errors_median | |
+| allele_name | donor | full_count | expected_errors_median | |
 |---|---|---|---|---|
 | IGHV1-69\*01 | D07 | 412 | 0.31 | the usual value of this donor |
 | IGHV3-23\*01 | D07 | 388 | 0.29 | |
@@ -827,10 +827,10 @@ The files of the work folder are no part of the result.
 ```
 # the sequences that are not in the database, one FASTA record per sequence
 immunediscover table to-fasta novel.tsv.gz novel.fasta \
-    --not-in IGHV.fasta --min-cases 2
+    --not-in IGHV.fasta --min-donors 2
 ```
 
-`--min-cases 2` keeps sequences found in at least two donors. Before
+`--min-donors 2` keeps sequences found in at least two donors. Before
 exporting, sort the table by `allele_name` and look at `copies`,
 `evidence`, `db_distance`, `donors_seen` and `segregates` for each candidate.
 

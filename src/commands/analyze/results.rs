@@ -20,7 +20,7 @@ use crate::io::tsv::{read_table, ReadOptions};
 #[derive(Debug, Clone, Copy)]
 pub struct Needs<'a> {
     /// The column that names the donor.
-    pub case: &'a str,
+    pub donor: &'a str,
     /// The column that names the allele.
     pub allele: &'a str,
     /// The column of the gene, where the command takes the gene from a
@@ -37,9 +37,9 @@ pub struct Needs<'a> {
 
 impl<'a> Needs<'a> {
     /// The donor and the allele of every row, and nothing else.
-    pub fn names(case: &'a str, allele: &'a str) -> Self {
+    pub fn names(donor: &'a str, allele: &'a str) -> Self {
         Needs {
-            case,
+            donor,
             allele,
             gene: None,
             sequence: false,
@@ -51,7 +51,7 @@ impl<'a> Needs<'a> {
     /// The columns of text that every row has to fill. The numbers are
     /// checked by [`whole_numbers`], which says what a row needs there.
     fn filled(&self) -> Vec<&'a str> {
-        let mut filled = vec![self.case, self.allele];
+        let mut filled = vec![self.donor, self.allele];
         filled.extend(self.gene);
         if self.sequence {
             filled.push(SEQUENCE);
@@ -63,7 +63,7 @@ impl<'a> Needs<'a> {
     /// 1.1 and 1.10 are two, and so are 1e2 and 100; read as numbers they
     /// are one.
     fn as_text(&self) -> ReadOptions {
-        let names = [self.case, self.allele, SEQUENCE];
+        let names = [self.donor, self.allele, SEQUENCE];
         // A well that is a number is checked as one.
         let well = (!self.numbered_wells).then_some(WELL);
         names
@@ -86,7 +86,7 @@ pub const SEQUENCE: &str = "sequence";
 /// One row of the table, as far as the command reads it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Row {
-    pub case: String,
+    pub donor: String,
     pub allele: String,
     /// Empty where the command does not read a gene.
     pub gene: String,
@@ -124,7 +124,7 @@ fn where_it_comes_from(error: Error) -> Error {
 /// command needs, checked.
 pub fn rows(table: &Frame, file: &Path, needs: &Needs<'_>) -> Result<Vec<Row>> {
     table.require_cells(&needs.filled())?;
-    let cases = texts(table, needs.case)?;
+    let donors = texts(table, needs.donor)?;
     let alleles = texts(table, needs.allele)?;
     let genes = match needs.gene {
         Some(gene) => texts(table, gene)?,
@@ -153,15 +153,15 @@ pub fn rows(table: &Frame, file: &Path, needs: &Needs<'_>) -> Result<Vec<Row>> {
     } else {
         vec![0; table.nrows()]
     };
-    Ok(cases
+    Ok(donors
         .into_iter()
         .zip(alleles)
         .zip(genes)
         .zip(wells)
         .zip(sequences)
         .zip(counts)
-        .map(|(((((case, allele), gene), well), sequence), count)| Row {
-            case,
+        .map(|(((((donor, allele), gene), well), sequence), count)| Row {
+            donor,
             allele,
             gene,
             well,
@@ -240,7 +240,7 @@ mod tests {
 
     fn table(counts: &[&str], wells: &[&str]) -> Frame {
         let table = Frame::from_columns([
-            ("case", Column::from_strings(counts.iter().map(|_| "D1"))),
+            ("donor", Column::from_strings(counts.iter().map(|_| "D1"))),
             (
                 "allele_name",
                 Column::from_strings(counts.iter().map(|_| "G*01")),
@@ -264,7 +264,7 @@ mod tests {
         Needs {
             count: true,
             numbered_wells,
-            ..Needs::names("case", "allele_name")
+            ..Needs::names("donor", "allele_name")
         }
     }
 
@@ -337,7 +337,7 @@ mod tests {
     fn a_command_that_reads_no_counts_does_not_look_at_them() {
         let rows = rows_of(
             &table(&["many", ""], &["A1", "A1"]),
-            &Needs::names("case", "allele_name"),
+            &Needs::names("donor", "allele_name"),
         )
         .expect("the counts are not read");
         assert_eq!(rows[0].count, 0);
@@ -347,10 +347,10 @@ mod tests {
     fn a_table_without_a_column_it_needs_says_where_such_a_table_comes_from() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("other.tsv");
-        std::fs::write(&path, "case\tallele_name\nD1\tG*01\n").unwrap();
+        std::fs::write(&path, "donor\tallele_name\nD1\tG*01\n").unwrap();
         let needs = Needs {
             count: true,
-            ..Needs::names("case", "allele_name")
+            ..Needs::names("donor", "allele_name")
         };
         let error = read(&path, &needs)
             .expect_err("there is no count")

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::commands::preprocess::same_file;
 use crate::error::{Error, Result};
 use crate::io::inputs;
-use crate::io::path::always_gz;
+use crate::io::path::{always_gz, without_gz};
 use crate::io::tsv::BlockedTable;
 
 /// The files a run writes, all named after the OUTPUT it is given.
@@ -45,10 +45,7 @@ pub struct Written {
 impl Written {
     pub fn of(output: &Path) -> Self {
         let table = always_gz(output);
-        let named = match table.extension() {
-            Some(ending) if ending == "gz" => table.with_extension(""),
-            _ => table.clone(),
-        };
+        let named = without_gz(&table);
         let beside = |ending: &str| {
             let mut name = named.clone().into_os_string();
             name.push(ending);

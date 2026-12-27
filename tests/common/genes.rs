@@ -15,15 +15,15 @@ pub struct Reads {
 impl Reads {
     pub fn new() -> Reads {
         Reads {
-            rows: String::from("well\tcase\tname\tgenomic_sequence\n"),
+            rows: String::from("well\tdonor\tname\tgenomic_sequence\n"),
             number: 0,
         }
     }
 
-    pub fn add(&mut self, well: usize, case: &str, read: &str, count: usize) {
+    pub fn add(&mut self, well: usize, donor: &str, read: &str, count: usize) {
         for _ in 0..count {
             self.number += 1;
-            let _ = writeln!(self.rows, "{well}\t{case}\tread{}\t{read}", self.number);
+            let _ = writeln!(self.rows, "{well}\t{donor}\tread{}\t{read}", self.number);
         }
     }
 

@@ -26,8 +26,8 @@
 //!
 //! A sample is measured per well, and results stay per well: the rest of
 //! the plate is only used to learn rates and distributions. A donor is a
-//! case: where donors are counted or compared, the wells of one case are
-//! one donor ([`wells`]).
+//! name of the column `donor`: where donors are counted or compared, the
+//! wells of one donor are one donor ([`wells`]).
 //!
 //! What the evidence measures is whether a sequence is present in a well
 //! in a copy-like amount. It does not say which gene the sequence belongs
@@ -56,7 +56,7 @@ pub use wells::Wells;
 /// One sequence in one well, summed over its extension variants.
 #[derive(Debug, Clone)]
 pub struct Observation {
-    /// Index of the well (well + case) on the plate. Which donor the well
+    /// Index of the well (well + donor) on the plate. Which donor the well
     /// holds is told by [`Wells`].
     pub well: usize,
     pub gene: String,

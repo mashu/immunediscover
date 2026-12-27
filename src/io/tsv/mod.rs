@@ -60,7 +60,7 @@ pub(in crate::io) use read::{names_of_first_line, separator_of};
 /// The column that names the donor. It is text in every table, whatever
 /// the names look like: donors are often numbered, and `12.10` read as a
 /// number is `12.1`.
-pub const DONOR_COLUMN: &str = "case";
+pub const DONOR_COLUMN: &str = "donor";
 
 /// What stands between the cells of a table.
 pub(in crate::io) const TAB: u8 = b'\t';

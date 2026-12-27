@@ -278,7 +278,7 @@ fn reported_rows(
 ) -> Result<Frame> {
     let mut clusters = rank_clusters(clusters, params.flank_variants)?;
     let names = allele_names(&clusters, library)?;
-    report_what_was_found(&names, clusters.strs("case")?, library.alleles());
+    report_what_was_found(&names, clusters.strs("donor")?, library.alleles());
     let nearest = clusters.written("sseqid")?;
     if let Some(complete) = completed_message(&names, &nearest, &clusters.ints("aln_mismatch")?) {
         warn!("{complete}");
@@ -338,7 +338,7 @@ mod tests {
     fn clusters() -> Frame {
         Frame::from_columns([
             ("well", Column::from_ints([1; 6])),
-            ("case", Column::from_strings(["D1"; 6])),
+            ("donor", Column::from_strings(["D1"; 6])),
             ("sseqid", Column::from_strings(["A*01"; 6])),
             (
                 "qseq",
@@ -458,7 +458,7 @@ mod tests {
     fn matched(rows: &[(&str, &str, i64)]) -> Frame {
         Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|_| 1))),
-            ("case", Column::from_strings(rows.iter().map(|_| "D1"))),
+            ("donor", Column::from_strings(rows.iter().map(|_| "D1"))),
             ("sseqid", Column::from_strings(rows.iter().map(|r| r.0))),
             ("qseq", Column::from_strings(rows.iter().map(|r| r.1))),
             ("full_count", Column::from_ints(rows.iter().map(|r| r.2))),

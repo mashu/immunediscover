@@ -143,11 +143,9 @@ impl HsmmParams {
 /// Where the learned model is written: the name of the output, without
 /// `.gz`, followed by `.model.tsv`.
 pub fn model_path(output: &Path) -> PathBuf {
-    let name = output.to_string_lossy();
-    PathBuf::from(format!(
-        "{}.model.tsv",
-        name.strip_suffix(".gz").unwrap_or(&name)
-    ))
+    let mut name = crate::io::path::without_gz(output).into_os_string();
+    name.push(".model.tsv");
+    PathBuf::from(name)
 }
 
 /// The learned model as a table: what the reads are searched with.
@@ -483,7 +481,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     // By donor, and within a donor by gene and name: an order that the
     // order of the reads has no part in.
     let mut collapsed =
-        collapsed.sorted_asc(&["case", "well", "gene", "allele_name", "sequence"])?;
+        collapsed.sorted_asc(&["donor", "well", "gene", "allele_name", "sequence"])?;
     // The plate and evidence columns rest on everything that was found,
     // before the thresholds on what is reported.
     let found = collapsed.clone();

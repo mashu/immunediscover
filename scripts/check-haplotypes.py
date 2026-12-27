@@ -107,7 +107,7 @@ def held_against(haplotypes, donors, truth, genes):
         found["alleles"][row["gene"]] = row["allele"]
     pairs = collections.defaultdict(dict)
     for row in csv.DictReader(open(donors), delimiter="\t"):
-        pairs[row["stretch_id"]][row["case"]] = (row["haplotype_a"], row["haplotype_b"], float(row["probability"]))
+        pairs[row["stretch_id"]][row["donor"]] = (row["haplotype_a"], row["haplotype_b"], float(row["probability"]))
     counts = collections.Counter()
     starts = []
     for stretch_id, stretch in stretches.items():
@@ -159,7 +159,7 @@ def said(haplotypes, donors, blocks):
     stretch = lambda number: frozenset(genes_of[number])
     found = {(stretch(key[0]), frozenset(alleles_of[key]), numbers) for key, numbers in about.items()}
     pairs = {
-        (row["case"], stretch(row["stretch_id"]), frozenset(frozenset(alleles_of[(row["stretch_id"], row[column])]) for column in ("haplotype_a", "haplotype_b")), row["probability"])
+        (row["donor"], stretch(row["stretch_id"]), frozenset(frozenset(alleles_of[(row["stretch_id"], row[column])]) for column in ("haplotype_a", "haplotype_b")), row["probability"])
         for row in csv.DictReader(open(donors), delimiter="\t")
     }
     alleles_in, numbers_of = collections.defaultdict(set), {}
@@ -186,7 +186,7 @@ def main():
         for seed in args.seeds:
             rows, truth, genes, hot = simulate(seed, args.donors, args.genes, args.missed, args.false_rate)
             table = folder / f"cohort{seed}.tsv"
-            table.write_text("case\tallele_name\n" + "".join(f"{donor}\t{allele}\n" for donor, allele in rows))
+            table.write_text("donor\tallele_name\n" + "".join(f"{donor}\t{allele}\n" for donor, allele in rows))
             out, donors, blocks = folder / f"haplotypes{seed}.tsv", folder / f"donors{seed}.tsv", folder / f"blocks{seed}.tsv"
             ran = subprocess.run([args.program, "analyze", "haplotypes", str(table), str(out), "--donors-output", str(donors), "--blocks-output", str(blocks), "--no-log", *args.options], capture_output=True, text=True)
             if ran.returncode != 0:

@@ -351,6 +351,120 @@ fn every_file_a_step_writes_is_in_its_record() {
     assert!(bytes(at, "demux.tsv.wells.tsv") == wells);
 }
 
+/// A command whose arguments name the same files is the same command,
+/// however the names are spelt: `demux.tsv` and `demux.tsv.gz` are one
+/// result, `./plate.fastq` and `plate.fastq` one file. Another file, be
+/// it a copy, is another command.
+#[test]
+fn the_same_files_under_other_names_are_the_same_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    plate_with_a_read_left_over(at);
+    std::fs::create_dir(at.join("below")).unwrap();
+    let demultiplex = |names: [&str; 3]| {
+        let arguments: Vec<&str> = DEMULTIPLEX[..2].iter().copied().chain(names).collect();
+        printed(&run(at, &arguments))
+    };
+    assert!(!demultiplex(["plate.fastq", "indices.tsv", "demux.tsv"]).contains("already there"));
+    for names in [
+        ["plate.fastq", "indices.tsv", "demux.tsv.gz"],
+        ["./plate.fastq", "./indices.tsv", "./demux.tsv"],
+        [
+            "below/../plate.fastq",
+            "indices.tsv",
+            "below/../demux.tsv.gz",
+        ],
+    ] {
+        let said = demultiplex(names);
+        assert!(said.contains("are already there"), "{names:?}: {said}");
+    }
+    std::fs::copy(at.join("indices.tsv"), at.join("sheet.tsv")).unwrap();
+    for names in [
+        ["plate.fastq", "sheet.tsv", "demux.tsv"],
+        ["plate.fastq", "indices.tsv", "demux.tsv.gz"],
+    ] {
+        let said = demultiplex(names);
+        assert!(
+            said.contains("the command or its settings are other ones"),
+            "{names:?}: {said}"
+        );
+    }
+}
+
+/// A result that is written compressed is named without `.gz`:
+/// `exact.tsv` and `exact.tsv.gz` give one result, one record and the
+/// same files beside it, and a run with the other name is the same run.
+/// Nothing is written under the name without `.gz`, so a file of that
+/// name that is read, or the log, is no reason to refuse the run where
+/// the result was given with `.gz`; under the name that was given, or
+/// the name of the file that is written, it is.
+#[test]
+fn a_compressed_result_is_one_result_with_and_without_its_ending() {
+    let (dir, _) = demultiplexed();
+    let at = dir.path();
+    let exact = |output: &str, more: &[&str]| {
+        let mut arguments = EXACT.to_vec();
+        arguments[4] = output;
+        arguments.extend(more);
+        quiet(at, &arguments)
+    };
+    let said = exact("exact.tsv", &[]);
+    assert!(!said.contains("already there"), "{said}");
+    for output in ["exact.tsv.gz", "./exact.tsv", "exact.tsv"] {
+        let said = exact(output, &[]);
+        assert!(
+            said.contains("exact.tsv.gz is already there") && said.contains("exact.tsv.run.tsv)"),
+            "{output}: {said}"
+        );
+    }
+    // Anew under the other name, the record of this result is replaced.
+    let said = exact("exact.tsv.gz", &["--again"]);
+    assert!(
+        said.contains("The alleles that were found are written to"),
+        "{said}"
+    );
+    let records: Vec<String> = folder(at)
+        .into_keys()
+        .filter(|name| name.starts_with("exact") && name.ends_with(".run.tsv"))
+        .collect();
+    assert_eq!(records, ["exact.tsv.run.tsv"]);
+    assert_eq!(listed(at, "exact.tsv.run.tsv", "wrote"), ["exact.tsv.gz"]);
+
+    // A table that is read under the name without `.gz`.
+    let table = "allele_name\tsequence\nA\tACGTACGTAAAA\nB\tTTTTGGGGCCCC\n";
+    write(at, "t.tsv", table);
+    write(at, "x.fasta", ">x\nTTTTGGGGCCCC\n");
+    let exclude = |table: &'static str, output: &'static str| {
+        ["table", "exclude", table, output, "--fasta", "x.fasta"]
+    };
+    let said = quiet(at, &exclude("t.tsv", "t.tsv.gz"));
+    assert!(said.contains("1 kept: t.tsv.gz"), "{said}");
+    assert!(at.join("t.tsv.run.tsv").exists());
+    assert_eq!(text(at, "t.tsv"), table);
+    // Under the name that was given, or that of the file that is written.
+    let said = refused(at, &exclude("t.tsv", "t.tsv"));
+    assert!(
+        said.contains("t.tsv (output): this is also an input file"),
+        "{said}"
+    );
+    let said = refused(at, &exclude("t.tsv.gz", "t.tsv"));
+    assert!(
+        said.contains("t.tsv.gz (output): this is also an input file"),
+        "{said}"
+    );
+    // The log under the name without `.gz`, and under the name given.
+    let logged = |log: &'static str, output: &'static str| {
+        let mut arguments = vec!["--log", log];
+        arguments.extend(exclude("t.tsv", output));
+        arguments
+    };
+    let said = printed(&run(at, &logged("v.tsv", "v.tsv.gz")));
+    assert!(said.contains("1 kept: v.tsv.gz"), "{said}");
+    assert!(text(at, "v.tsv").contains("table exclude"));
+    let said = failed(at, &logged("w.tsv", "w.tsv"));
+    assert!(said.contains("w.tsv (log):"), "{said}");
+}
+
 /// A second result named by an option is in the record as well, and the
 /// command is not done while it is missing. Two results cannot have one
 /// name. A command that stops with an error leaves no record.
@@ -505,12 +619,12 @@ fn a_run_that_is_refused_leaves_the_reads_and_the_earlier_result() {
     std::fs::remove_file(at.join("plate.unassigned.fastq.gz")).unwrap();
     let before = folder(at);
     for (pattern, why) in [
-        ("nobody", "--case-pattern"),
+        ("nobody", "--donor-pattern"),
         ("D1(", "is not a valid pattern"),
     ] {
         let said = refused(
             at,
-            &[&demultiplex[..], &["--case-pattern", pattern]].concat(),
+            &[&demultiplex[..], &["--donor-pattern", pattern]].concat(),
         );
         assert!(said.contains(why), "{said}");
         assert_untouched(at, &before, &said);
@@ -524,7 +638,10 @@ fn a_run_that_is_refused_leaves_the_reads_and_the_earlier_result() {
     )
     .unwrap();
     let before = folder(at);
-    let said = refused(at, &[&demultiplex[..], &["--case-pattern", "D1("]].concat());
+    let said = refused(
+        at,
+        &[&demultiplex[..], &["--donor-pattern", "D1("]].concat(),
+    );
     assert_untouched(at, &before, &said);
 }
 
@@ -586,7 +703,7 @@ fn a_table_command_that_stops_leaves_the_table_it_read() {
     write(
         at,
         "plate1.tsv",
-        "case\tallele_name\tsequence\talt\nD1\tIGHV1*01\tACGTACGTAA\tAC\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n",
+        "donor\tallele_name\tsequence\talt\nD1\tIGHV1*01\tACGTACGTAA\tAC\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n",
     );
     write(at, "plate1_notes.txt", "my notes\n");
     write(at, "db.fasta", ">X\nACGTAC-GTAA\n");
@@ -596,7 +713,7 @@ fn a_table_command_that_stops_leaves_the_table_it_read() {
     assert_eq!(listed(at, "plate1.run.tsv", "read"), ["plate1.tsv"]);
     assert_eq!(
         unpacked(at, "plate1.gz"),
-        "case\tallele_name\tsequence\talt\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n"
+        "donor\tallele_name\tsequence\talt\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n"
     );
 
     let before = folder(at);
@@ -673,8 +790,8 @@ fn a_collection_that_stops_leaves_the_copy_the_user_made() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     std::fs::create_dir(at.join("plates")).unwrap();
-    write(at, "plates/a.tsv.gz", gzipped(b"case\tcount\nA\t1\n"));
-    write(at, "plates/b.tsv.gz", gzipped(b"case\tcount\nB\t2\n"));
+    write(at, "plates/a.tsv.gz", gzipped(b"donor\tcount\nA\t1\n"));
+    write(at, "plates/b.tsv.gz", gzipped(b"donor\tcount\nB\t2\n"));
     let collect = [
         "--log",
         "run.log",
@@ -686,7 +803,7 @@ fn a_collection_that_stops_leaves_the_copy_the_user_made() {
     ];
     run(at, &collect);
     std::fs::copy(at.join("all.tsv.gz"), at.join("all.tsv.gz.bak")).unwrap();
-    write(at, "plates/c.tsv.gz", gzipped(b"case\tcount\nC\t3\n"));
+    write(at, "plates/c.tsv.gz", gzipped(b"donor\tcount\nC\t3\n"));
     run(at, &collect);
     assert_eq!(listed(at, "all.tsv.run.tsv", "wrote"), ["all.tsv.gz"]);
     assert_eq!(
@@ -695,7 +812,7 @@ fn a_collection_that_stops_leaves_the_copy_the_user_made() {
     );
 
     // A fourth table with a row of three fields under two names.
-    let mut broken = String::from("case\tcount\n");
+    let mut broken = String::from("donor\tcount\n");
     for donor in 1..10 {
         broken.push_str(&format!("D{donor}\t4\n"));
     }
@@ -1065,7 +1182,7 @@ fn a_record_stands_for_the_folder_its_run_was_made_in() {
     for folder in ["one", "other", "shared"] {
         std::fs::create_dir_all(at.join(folder)).unwrap();
     }
-    write(&at, "t.tsv", "case\tallele_name\nD1\tA*01\nD2\tA*02\n");
+    write(&at, "t.tsv", "donor\tallele_name\nD1\tA*01\nD2\tA*02\n");
     let exclude = [
         "table",
         "exclude",
@@ -1093,7 +1210,7 @@ fn a_record_stands_for_the_folder_its_run_was_made_in() {
     );
     assert_eq!(
         unpacked(&at, "one/gone.tsv.gz"),
-        "case\tallele_name\nD2\tA*02\n"
+        "donor\tallele_name\nD2\tA*02\n"
     );
 
     // The user has a copy of that second table in another folder, and
@@ -1575,11 +1692,11 @@ fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
         at,
         &[
             &demultiplex("good.fastq")[..],
-            &["--case-pattern", "nobody"],
+            &["--donor-pattern", "nobody"],
         ]
         .concat(),
     );
-    assert!(said.contains("--case-pattern"), "{said}");
+    assert!(said.contains("--donor-pattern"), "{said}");
     assert_eq!(of_the_result(at), whole);
     let said = quiet(at, &demultiplex("good.fastq"));
     assert!(said.contains("already there"), "{said}");
@@ -1607,7 +1724,8 @@ fn exact_with<'a>(more: &[&'a str]) -> Vec<&'a str> {
 /// before it reads, removes or writes anything, and is told the number
 /// of the process that holds the lock. A lock that a killed run left
 /// behind is taken over, whatever number it holds; a file of that name
-/// that holds no number of a process is no lock, and is left as it is.
+/// that does not say that it is a lock of immunediscover is no lock, and
+/// is left as it is, also when it holds nothing but a number.
 #[test]
 fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     let (dir, _) = demultiplexed();
@@ -1647,7 +1765,8 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     // The lock of a run that was killed. A process with its number says
     // nothing: numbers are given again, and in a container every run may
     // have the same.
-    write(at, "exact.tsv.gz.lock", &going_on);
+    let left = format!("{}\n{going_on}\n", immunediscover::io::lock::FIRST_LINE);
+    write(at, "exact.tsv.gz.lock", &left);
     let said = quiet(at, &exact_with(&["--again"]));
     assert!(
         said.contains("The alleles that were found are written to"),
@@ -1656,15 +1775,18 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     assert!(!at.join("exact.tsv.gz.lock").exists());
     assert!(bytes(at, "exact.tsv.gz") == before["exact.tsv.gz"]);
 
-    // A file of the user's under the name of the lock.
-    write(at, "exact.tsv.gz.lock", "my notes\n");
-    let before = folder(at);
-    let said = refused_with(1, at, &exact_with(&["--again"]));
-    assert!(
-        said.starts_with("error: exact.tsv.gz.lock: while the result exact.tsv.gz is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover. Move it away, or choose another name for the result"),
-        "{said}"
-    );
-    assert_untouched(at, &before, &said);
+    // A file of the user's under the name of the lock, also one that
+    // holds the number of a process that is gone.
+    for content in ["my notes\n", "4294967294\n"] {
+        write(at, "exact.tsv.gz.lock", content);
+        let before = folder(at);
+        let said = refused_with(1, at, &exact_with(&["--again"]));
+        assert!(
+            said.starts_with("error: exact.tsv.gz.lock: while the result exact.tsv.gz is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover. Move it away, or choose another name for the result"),
+            "{said}"
+        );
+        assert_untouched(at, &before, &said);
+    }
 }
 
 /// A result may be given under the name of a link, and is written to the

@@ -333,7 +333,7 @@ button.thread-note.held-back::before { background: var(--low); }
   color: var(--ink-soft);
 }
 .local svg { width: 14px; height: 14px; fill: var(--good); }
-/* Files go to the server of the page (immunediscover serve --workdir). */
+/* Files go to the server of the page (immunediscover serve --work-dir). */
 .local.away svg { fill: var(--away); }
 
 .links { display: flex; gap: 18px; }

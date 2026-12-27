@@ -314,7 +314,7 @@ mod with_the_page {
     fn analyses_are_kept_in_a_folder_of_the_serving_computer() {
         let folder = tempfile::tempdir().unwrap();
         // The folder is made, and named with the address.
-        let (_server, port, said) = started(&["--workdir", "kept/analyses"], folder.path());
+        let (_server, port, said) = started(&["--work-dir", "kept/analyses"], folder.path());
         let kept = folder.path().join("kept/analyses").canonicalize().unwrap();
         assert_eq!(
             said,
@@ -384,7 +384,7 @@ mod with_the_page {
             .unwrap()
             .set_modified(long_ago)
             .unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         assert!(!left.exists());
         assert!(below.exists());
         for request in [
@@ -405,12 +405,12 @@ mod with_the_page {
     #[test]
     fn a_second_server_on_one_folder_is_refused() {
         let folder = tempfile::tempdir().unwrap();
-        let (first, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (first, port, _) = started(&["--work-dir", "kept"], folder.path());
         let writing = folder.path().join("kept/plate7/.part-1-0");
         std::fs::create_dir_all(writing.parent().unwrap()).unwrap();
         std::fs::write(&writing, b"half").unwrap();
         let second = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
-            .args(["serve", "--port", "0", "--workdir", "kept"])
+            .args(["serve", "--port", "0", "--work-dir", "kept"])
             .current_dir(folder.path())
             .output()
             .unwrap();
@@ -418,7 +418,7 @@ mod with_the_page {
         assert_eq!(second.status.code(), Some(1), "{said}");
         assert!(
             said.contains(&format!(
-                "kept (--workdir): another immunediscover serve (process {}) keeps its analyses in this folder",
+                "kept (--work-dir): another immunediscover serve (process {}) keeps its analyses in this folder",
                 first.0.id()
             )),
             "{said}"
@@ -435,7 +435,7 @@ mod with_the_page {
     #[test]
     fn of_two_writers_that_saw_the_same_file_one_replaces_it() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let path = "plate7/analysis.json";
         for round in 0..40 {
             let (status, head, _) = get(port, &format!("/workdir/{path}"), false);
@@ -474,12 +474,73 @@ mod with_the_page {
         assert!(!folder.path().join("kept/plate7").exists());
     }
 
+    /// With few open files allowed, the server answers as many browsers
+    /// at once as leave room for the files they send: twenty that send a
+    /// file at the same moment, slowly, are all written. (With 64 places
+    /// whatever the limit, files could not be opened, and some of them
+    /// were refused.)
+    #[cfg(unix)]
+    #[test]
+    fn few_open_files_make_browsers_wait_and_not_fail() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = env!("CARGO_BIN_EXE_immunediscover");
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "ulimit -n 40 && exec \"$0\" serve --port 0 --work-dir kept",
+                program,
+            ])
+            .current_dir(folder.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(child.stdout.take().unwrap());
+        let _server = Server(child);
+        let mut first = String::new();
+        said.read_line(&mut first).unwrap();
+        let port: u16 = first
+            .trim_end()
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.trim_end_matches('/').parse().ok())
+            .unwrap_or_else(|| panic!("no port in: {first}"));
+        let content = vec![b'x'; 2000];
+        let statuses: Vec<u16> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..20)
+                .map(|number| {
+                    let content = &content;
+                    scope.spawn(move || {
+                        let path = format!("plate{number}/files/a.tsv");
+                        let mut stream = begun(port, &path, content.len(), "");
+                        for piece in content.chunks(500) {
+                            stream.write_all(piece).unwrap();
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                        }
+                        answered(stream).0
+                    })
+                })
+                .collect();
+            writers
+                .into_iter()
+                .map(|writer| writer.join().unwrap())
+                .collect()
+        });
+        assert_eq!(statuses, [204; 20]);
+        for number in 0..20 {
+            let written = folder
+                .path()
+                .join(format!("kept/plate{number}/files/a.tsv"));
+            assert_eq!(std::fs::read(written).unwrap(), content);
+        }
+    }
+
     /// While two browsers write one file again and again, whoever reads
     /// it gets one of their files, as a whole.
     #[test]
     fn a_file_is_read_whole_while_two_writers_replace_it() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let path = "plate7/files/alleles.tsv";
         let contents = [vec![b'a'; 700_000], vec![b'b'; 400_000]];
         assert_eq!(put(port, path, &contents[0], "").0, 204);
@@ -512,7 +573,7 @@ mod with_the_page {
     #[test]
     fn an_analysis_is_deleted_whole_while_files_are_sent_to_it() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let files = folder.path().join("kept/plate7/files");
         let deleted = std::sync::atomic::AtomicBool::new(false);
         for _ in 0..15 {
@@ -565,7 +626,7 @@ mod with_the_page {
     #[test]
     fn a_file_that_does_not_arrive_leaves_nothing() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let kept = folder.path().join("kept");
         let mut stream = begun(port, "plate7/files/split/reads.tsv", 10, "");
         stream.write_all(b"half").unwrap();
@@ -605,7 +666,7 @@ mod with_the_page {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let kept = folder.path().join("kept");
         let output = Command::new("node")
             .arg("web/test/kept-served.mjs")

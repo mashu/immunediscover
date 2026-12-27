@@ -1,5 +1,5 @@
 //! The inputs refused before a read is read: a file of reads given twice,
-//! a `--case-pattern` that keeps no donor, a donor whose name cannot name
+//! a `--donor-pattern` that keeps no donor, a donor whose name cannot name
 //! a file, and rows of the sheet that cannot be told apart.
 
 use std::collections::HashSet;
@@ -49,25 +49,25 @@ pub(super) fn given_twice(files: &[&Path]) -> Result<()> {
     }
 }
 
-/// A pattern of `--case-pattern` that is found in no donor of the sheet
+/// A pattern of `--donor-pattern` that is found in no donor of the sheet
 /// is refused: the table would be empty. Says how many donors are kept.
 pub(super) fn some_donor_is_kept(pattern: &Regex, wells: &[Well], indices: &Path) -> Result<()> {
-    let donors: HashSet<&str> = wells.iter().map(|well| well.case.as_str()).collect();
+    let donors: HashSet<&str> = wells.iter().map(|well| well.donor.as_str()).collect();
     let kept: HashSet<&str> = wells
         .iter()
         .filter(|well| well.kept)
-        .map(|well| well.case.as_str())
+        .map(|well| well.donor.as_str())
         .collect();
     if kept.is_empty() {
         return Err(Error::invalid(format!(
-            "--case-pattern: the pattern '{}' is found in the name of none of the {} donors of {}, so no read would be kept. The pattern is a regular expression that is looked for anywhere in the name: 'D1' keeps D1, D10 and AD1; '^D1$' keeps D1 alone. Capital and small letters differ",
+            "--donor-pattern: the pattern '{}' is found in the name of none of the {} donors of {}, so no read would be kept. The pattern is a regular expression that is looked for anywhere in the name: 'D1' keeps D1, D10 and AD1; '^D1$' keeps D1 alone. Capital and small letters differ",
             pattern.as_str(),
             donors.len(),
             indices.display()
         )));
     }
     info!(
-        "--case-pattern '{}': {} of the {} donors of the index sheet are kept",
+        "--donor-pattern '{}': {} of the {} donors of the index sheet are kept",
         pattern.as_str(),
         kept.len(),
         donors.len()
@@ -81,7 +81,7 @@ pub(super) fn some_donor_is_kept(pattern: &Regex, wells: &[Well], indices: &Path
 /// writes ([`inputs::check_written`](crate::io::inputs::check_written)).
 pub(super) fn donors_can_name_files(sheet: &[SheetRow], indices: &Path) -> Result<()> {
     for (at, row) in sheet.iter().enumerate().filter(|(_, row)| row.is_used()) {
-        if let Some(why) = not_a_file_name(&row.case) {
+        if let Some(why) = not_a_file_name(&row.donor) {
             return Err(Error::parse(
                 indices,
                 format!(
@@ -146,13 +146,13 @@ mod tests {
         let usable = [SheetRow {
             forward_index: "AACG".to_string(),
             reverse_index: "GGTA".to_string(),
-            case: "D1".to_string(),
+            donor: "D1".to_string(),
         }];
         assert!(donors_can_name_files(&usable, indices).is_ok());
         let unusable = [SheetRow {
             forward_index: "AACG".to_string(),
             reverse_index: "GGTA".to_string(),
-            case: "a/b".to_string(),
+            donor: "a/b".to_string(),
         }];
         let refused = donors_can_name_files(&unusable, indices)
             .unwrap_err()

@@ -20,7 +20,7 @@ fn cohort() -> String {
         ("IGHV1-30*02", Some("IGHV1-20*02")),
         ("IGHV1-30*03", None),
     ];
-    let mut rows = String::from("case\tallele_name\tcount\n");
+    let mut rows = String::from("donor\tallele_name\tcount\n");
     for donor in 0..63 {
         let mut carried: Vec<String> = Vec::new();
         for version in [donor % 3, (donor / 3) % 3] {
@@ -162,7 +162,7 @@ fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
     assert_eq!(
         donors.names(),
         [
-            "case",
+            "donor",
             "stretch_id",
             "haplotype_a",
             "haplotype_b",
@@ -180,10 +180,10 @@ fn the_versions_of_a_stretch_are_found_with_their_chromosomes() {
             .unwrap();
         cell("haplotype_id", row)
     };
-    let pair_of = |case: &str| -> (String, String, f64) {
+    let pair_of = |donor: &str| -> (String, String, f64) {
         let row = (0..donors.nrows())
             .find(|&row| {
-                column(&donors, "case")[row] == case && column(&donors, "stretch_id")[row] == "1"
+                column(&donors, "donor")[row] == donor && column(&donors, "stretch_id")[row] == "1"
             })
             .unwrap();
         (
@@ -310,7 +310,7 @@ fn the_order_of_the_genes_can_come_from_a_file() {
         at,
         &["analyze", "haplotypes", "other.tsv", "no.tsv", "--no-log"],
     );
-    assert!(refused.contains("case"), "{refused}");
+    assert!(refused.contains("donor"), "{refused}");
 }
 
 /// A made-up cohort of 48 donors and 8 genes whose names tell no
@@ -333,7 +333,7 @@ fn mosaics(seed: u64) -> (String, Vec<String>) {
                 .collect()
         })
         .collect();
-    let mut rows = String::from("case\tallele_name\n");
+    let mut rows = String::from("donor\tallele_name\n");
     for donor in 0..48 {
         let mut pair = Vec::new();
         for _ in 0..2 {
@@ -473,7 +473,7 @@ fn said_by(at: &Path, order: &str, name: &str) -> Said {
                 &donors,
                 row,
                 &[
-                    "case",
+                    "donor",
                     "stretch_id",
                     "haplotype_a",
                     "haplotype_b",
@@ -828,7 +828,7 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
     // The cohort under other column names.
     std::fs::write(
         at.join("alleles.tsv"),
-        cohort().replace("case\tallele_name", "donor\tallele"),
+        cohort().replace("donor\tallele_name", "donor\tallele"),
     )
     .unwrap();
     quiet(
@@ -838,7 +838,7 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
             "haplotypes",
             "alleles.tsv",
             "strict.tsv",
-            "--case-column",
+            "--donor-column",
             "donor",
             "--allele-column",
             "allele",
@@ -870,7 +870,7 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
             "haplotypes",
             "alleles.tsv",
             "out.tsv",
-            "--case-column",
+            "--donor-column",
             "donor",
             "--allele-column",
             "allele",
@@ -890,7 +890,7 @@ fn what_counts_as_common_and_as_missed_can_be_set() {
 /// Donors that show these alleles, one row each, and the order of the
 /// genes they belong to.
 fn shown(at: &Path, donors: &[(&str, Vec<String>)], genes: usize) {
-    let mut rows = String::from("case\tallele_name\n");
+    let mut rows = String::from("donor\tallele_name\n");
     for (donor, alleles) in donors {
         for allele in alleles {
             rows += &format!("{donor}\t{allele}\n");
@@ -1074,7 +1074,7 @@ fn row_with<'a>(
 /// A cohort as a table of donors and alleles: every donor with the
 /// alleles of its two chromosomes.
 fn cohort_of(donors: &[[&[&str]; 2]]) -> String {
-    let mut rows = String::from("case\tallele_name\n");
+    let mut rows = String::from("donor\tallele_name\n");
     for (number, chromosomes) in donors.iter().enumerate() {
         let mut carried: Vec<&str> = chromosomes.iter().flat_map(|c| c.iter().copied()).collect();
         carried.sort_unstable();
@@ -1205,7 +1205,7 @@ fn the_genes_of_the_heavy_chain_stand_as_on_the_chromosome() {
         "IGHV1-69-2",
         "IGHV2-70",
     ];
-    let mut rows = String::from("case\tallele_name\n");
+    let mut rows = String::from("donor\tallele_name\n");
     for donor in 0..6 {
         for gene in genes {
             let _ = writeln!(rows, "D{donor}\t{gene}*0{}", 1 + donor % 2);
@@ -1244,7 +1244,7 @@ fn the_names_of_t_cell_receptor_genes_give_them_no_place() {
     let dir = tempfile::tempdir().unwrap();
     // Two genes that come in two versions together, and one that has
     // nothing to do with them.
-    let mut rows = String::from("case\tallele_name\n");
+    let mut rows = String::from("donor\tallele_name\n");
     for donor in 0..40 {
         let versions = [donor % 2, (donor / 2) % 2];
         let mut carried: Vec<String> = versions
@@ -1357,7 +1357,7 @@ fn donors_in_whom_a_locus_was_not_looked_at_say_nothing_of_it() {
     let stretches = |of: char| -> BTreeSet<String> {
         donors
             .iter()
-            .filter(|row| row["case"].starts_with(of))
+            .filter(|row| row["donor"].starts_with(of))
             .map(|row| row["stretch_id"].clone())
             .collect()
     };
@@ -1379,7 +1379,7 @@ fn donors_in_whom_a_locus_was_not_looked_at_say_nothing_of_it() {
 fn a_file_that_gives_the_order_of_a_single_gene_is_read() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    std::fs::write(at.join("alleles.tsv"), "case\tallele_name\nD1\talpha*01\n").unwrap();
+    std::fs::write(at.join("alleles.tsv"), "donor\tallele_name\nD1\talpha*01\n").unwrap();
     std::fs::write(at.join("order.txt"), "alpha\n").unwrap();
     // Before, its one line was taken for the names of the columns of a
     // table without rows.
@@ -1418,7 +1418,7 @@ fn haplotypes_of(at: &Path) -> BTreeMap<String, Vec<String>> {
 fn told_of(at: &Path, donor: &str) -> ([Vec<String>; 2], BTreeMap<String, String>) {
     let haplotypes = haplotypes_of(at);
     let rows = rows_of(&table(at.join("donors.tsv")));
-    let row = row_with(&rows, &[("case", donor)]).clone();
+    let row = row_with(&rows, &[("donor", donor)]).clone();
     let mut two = [&row["haplotype_a"], &row["haplotype_b"]].map(|id| haplotypes[id].clone());
     two.sort();
     (two, row)

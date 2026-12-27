@@ -165,11 +165,11 @@ mod tests {
                 .chain((0..repeats * 4).map(|i| start[(i * 3 + 1) % 4]))
                 .collect();
             let f = Frame::from_columns([
-                ("case", Column::from_strings(rows.iter().map(|r| r.0))),
+                ("donor", Column::from_strings(rows.iter().map(|r| r.0))),
                 ("gene", Column::from_strings(rows.iter().map(|r| r.1))),
             ])
             .unwrap();
-            assert_eq!(order(&f, &["case", "gene"]), vec![0, 1, 2, 3], "{repeats}");
+            assert_eq!(order(&f, &["donor", "gene"]), vec![0, 1, 2, 3], "{repeats}");
         }
     }
 

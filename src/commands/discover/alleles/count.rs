@@ -23,7 +23,7 @@ use crate::logging::with_thousands;
 /// How `discover alleles` tables name donor, gene and allele.
 pub(super) const COLUMNS: VariantColumns<'static> = VariantColumns {
     well: "well",
-    case: "case",
+    donor: "donor",
     gene: "gene",
     name: "sseqid",
     sequence: ALLELE_KEY,
@@ -65,7 +65,7 @@ pub(super) fn add_full_ratio(clusters: &mut Frame) -> Result<()> {
         .map(|c| c.unwrap_or(0))
         .collect();
     let full_ratio: Vec<f64> = clusters
-        .group_by(&["well", "case", "gene"])?
+        .group_by(&["well", "donor", "gene"])?
         .map_rows(|rows| {
             let max = rows.iter().map(|&r| full_count[r]).max().unwrap_or(1) as f64;
             rows.iter().map(|&r| full_count[r] as f64 / max).collect()
@@ -86,7 +86,7 @@ pub(super) fn count_with_their_flanks(clusters: &mut Frame) -> Result<()> {
     let (segments, cores) = (text("qseq")?, text("aln_qseq")?);
     let counted = flank_versions::count_with_their_version(
         clusters,
-        &["well", "case", "gene", ALLELE_KEY],
+        &["well", "donor", "gene", ALLELE_KEY],
         &segments,
         |first, second| {
             if cores[first].is_empty() || cores[first] != cores[second] {

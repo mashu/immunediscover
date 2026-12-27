@@ -188,9 +188,9 @@ pub fn check_donors(
 ) -> Result<()> {
     let named = |well: &str| {
         let place = well.parse::<usize>().ok()?.checked_sub(1)?;
-        sheet.get(place).map(|row| row.case.as_str())
+        sheet.get(place).map(|row| row.donor.as_str())
     };
-    let Some(other) = rows.iter().find(|row| named(&row.well) != Some(&row.case)) else {
+    let Some(other) = rows.iter().find(|row| named(&row.well) != Some(&row.donor)) else {
         return Ok(());
     };
     let in_sheet = match named(&other.well) {
@@ -203,7 +203,7 @@ pub fn check_donors(
         format!(
             "well {} has donor {}, and the index sheet {} {in_sheet}. Give the sheet the reads of this table were demultiplexed with. A table put together from several plates cannot be held against one sheet: take the plates one at a time. If donors were given other names since, give them the same names in the sheet",
             other.well,
-            other.case,
+            other.donor,
             sheet_file.display(),
         ),
     ))
@@ -330,7 +330,7 @@ mod tests {
             .map(|(row, (forward, reverse))| SheetRow {
                 forward_index: forward.to_string(),
                 reverse_index: reverse.to_string(),
-                case: format!("D{}", row + 1),
+                donor: format!("D{}", row + 1),
             })
             .collect()
     }

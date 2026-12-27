@@ -20,13 +20,13 @@ fn by_donor(path: &Path) -> BTreeMap<String, BTreeMap<String, String>> {
                 .zip(&cells)
                 .map(|(name, cells)| (name.clone(), cells[row].clone()))
                 .collect();
-            (of_row["case"].clone(), of_row)
+            (of_row["donor"].clone(), of_row)
         })
         .collect()
 }
 
 /// Donors of one gene, each with its sequences and their reads.
-const ROWS: &str = "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+const ROWS: &str = "well\tdonor\tgene\tallele_name\tsequence\tcount\n\
     1\tD1\tG\tG*01\tAAAA\t100\n\
     1\tD1\tG\tG*01_S1\tAAAC\t7\n\
     2\tD2\tG\tG*01\tAAAA\t100\n\
@@ -194,7 +194,7 @@ fn a_count_that_is_no_whole_number_is_refused_with_its_file_and_line() {
     ] {
         std::fs::write(
             at.join("found.tsv"),
-            format!("case\tgene\tallele_name\tcount\nD1\tG\tG*01\t100\nD1\tG\tG*02\t{cell}\n"),
+            format!("donor\tgene\tallele_name\tcount\nD1\tG\tG*01\t100\nD1\tG\tG*02\t{cell}\n"),
         )
         .unwrap();
         let said = failed(
@@ -218,7 +218,7 @@ fn a_count_that_is_no_whole_number_is_refused_with_its_file_and_line() {
     // Counts written with a fraction of nought are whole numbers.
     std::fs::write(
         at.join("found.tsv"),
-        "case\tgene\tallele_name\tcount\nD1\tG\tG*01\t100.0\nD1\tG\tG*02\t90.0\n",
+        "donor\tgene\tallele_name\tcount\nD1\tG\tG*01\t100.0\nD1\tG\tG*02\t90.0\n",
     )
     .unwrap();
     quiet(at, &["analyze", "genotype", "found.tsv", "genotypes.tsv"]);
@@ -233,17 +233,17 @@ fn an_allele_with_two_versions_of_its_flanks_is_one_allele_with_all_its_reads() 
     // The first donor has 120 reads of the allele: 100 with one version
     // of the bases before it, 20 with another. `count` says 120 in both
     // rows.
-    let as_search_writes_it = "well\tcase\tgene\tallele_name\tsequence\tcount\tratio\tfull_count\tfull_ratio\tflank_index\tprefix\theptamer\n\
+    let as_search_writes_it = "well\tdonor\tgene\tallele_name\tsequence\tcount\tratio\tfull_count\tfull_ratio\tflank_index\tprefix\theptamer\n\
 1\tD1\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t120\t1.0\t100\t1.0\t1\tAAAAAAAAAAAAA\tCACAGTG\n\
 1\tD1\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t120\t1.0\t20\t0.2\t2\tAAAAAAAAAAAAC\tCACAGTG\n\
 2\tD2\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t100\t1.0\t100\t1.0\t1\tAAAAAAAAAAAAA\tCACAGTG\n";
     // The same without the reads per version of the flanks, and with
     // nothing but the four columns the command asks for.
-    let without_full = "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+    let without_full = "well\tdonor\tgene\tallele_name\tsequence\tcount\n\
 1\tD1\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t120\n\
 1\tD1\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t120\n\
 2\tD2\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t100\n";
-    let bare = "case\tgene\tallele_name\tcount\n\
+    let bare = "donor\tgene\tallele_name\tcount\n\
 D1\tIGHV1-2\tIGHV1-2*02\t120\n\
 D1\tIGHV1-2\tIGHV1-2*02\t120\n\
 D2\tIGHV1-2\tIGHV1-2*02\t100\n";
@@ -254,15 +254,15 @@ D2\tIGHV1-2\tIGHV1-2*02\t100\n";
     ] {
         let called = genotypes(dir.path(), name, rows);
         assert_eq!(called.len(), 2, "{name}");
-        for (case, reads) in [("D1", "120"), ("D2", "100")] {
-            let row = row_with(&called, &[("case", case)]);
-            assert_eq!(row["genotype"], "homozygous", "{name} {case}");
+        for (donor, reads) in [("D1", "120"), ("D2", "100")] {
+            let row = row_with(&called, &[("donor", donor)]);
+            assert_eq!(row["genotype"], "homozygous", "{name} {donor}");
             // The name is the one of the table: nothing is added to it.
-            assert_eq!(row["allele_1"], "IGHV1-2*02", "{name} {case}");
-            assert_eq!(row["allele_2"], "", "{name} {case}");
-            assert_eq!(row["count_1"], reads, "{name} {case}");
-            assert_eq!(row["count_2"], "0", "{name} {case}");
-            assert_eq!(row["total_count"], reads, "{name} {case}");
+            assert_eq!(row["allele_1"], "IGHV1-2*02", "{name} {donor}");
+            assert_eq!(row["allele_2"], "", "{name} {donor}");
+            assert_eq!(row["count_1"], reads, "{name} {donor}");
+            assert_eq!(row["count_2"], "0", "{name} {donor}");
+            assert_eq!(row["total_count"], reads, "{name} {donor}");
         }
     }
 }
@@ -275,7 +275,7 @@ D2\tIGHV1-2\tIGHV1-2*02\t100\n";
 fn two_sequences_of_a_donor_under_one_name_are_said() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    let rows = "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+    let rows = "well\tdonor\tgene\tallele_name\tsequence\tcount\n\
 1\tD1\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t120\n\
 1\tD1\tIGHV1-2\tIGHV1-2*02\tACGTACGA\t80\n\
 2\tD2\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t100\n\
@@ -287,7 +287,7 @@ fn two_sequences_of_a_donor_under_one_name_are_said() {
         "{said}"
     );
     let called = rows_of(&table(at.join("called.tsv")));
-    let row = row_with(&called, &[("case", "D1")]);
+    let row = row_with(&called, &[("donor", "D1")]);
     assert_eq!(row["genotype"], "heterozygous");
     assert_eq!(
         (row["allele_1"].as_str(), row["allele_2"].as_str()),
@@ -298,7 +298,7 @@ fn two_sequences_of_a_donor_under_one_name_are_said() {
         ("120", "80")
     );
     // Names of their own: nothing to say.
-    let row = row_with(&called, &[("case", "D2")]);
+    let row = row_with(&called, &[("donor", "D2")]);
     assert_eq!(
         (row["allele_1"].as_str(), row["allele_2"].as_str()),
         ("IGHV1-2*02", "IGHV1-2*04")
@@ -317,7 +317,7 @@ fn a_donor_in_two_wells_is_genotyped_on_the_reads_of_both() {
     let dir = tempfile::tempdir().unwrap();
     // The second allele is only seen in the second well, the third has
     // three reads in each: six in the donor.
-    let rows = "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+    let rows = "well\tdonor\tgene\tallele_name\tsequence\tcount\n\
 1\tD1\tIGHV1-2\tIGHV1-2*01\tACGTACGA\t80\n\
 1\tD1\tIGHV1-2\tIGHV1-2*03\tACGTACGC\t3\n\
 2\tD1\tIGHV1-2\tIGHV1-2*01\tACGTACGA\t50\n\
@@ -326,7 +326,7 @@ fn a_donor_in_two_wells_is_genotyped_on_the_reads_of_both() {
 3\tD2\tIGHV1-2\tIGHV1-2*01\tACGTACGA\t70\n";
     let called = genotypes(dir.path(), "wells", rows);
     assert_eq!(called.len(), 2, "one row for a donor and gene");
-    let row = row_with(&called, &[("case", "D1")]);
+    let row = row_with(&called, &[("donor", "D1")]);
     assert_eq!(row["genotype"], "heterozygous");
     assert_eq!(
         (row["allele_1"].as_str(), row["allele_2"].as_str()),
@@ -339,7 +339,7 @@ fn a_donor_in_two_wells_is_genotyped_on_the_reads_of_both() {
     // Six reads in the donor reach --min-count, three in a well would not.
     assert_eq!(row["other_alleles"], "IGHV1-2*03");
     assert_eq!(row["total_count"], "176");
-    let other = row_with(&called, &[("case", "D2")]);
+    let other = row_with(&called, &[("donor", "D2")]);
     assert_eq!(
         (other["genotype"].as_str(), other["count_1"].as_str()),
         ("homozygous", "70")
@@ -349,7 +349,7 @@ fn a_donor_in_two_wells_is_genotyped_on_the_reads_of_both() {
 #[test]
 fn alleles_with_the_same_reads_are_ranked_by_name_whatever_the_order_of_the_rows() {
     let dir = tempfile::tempdir().unwrap();
-    let header = "case\tgene\tallele_name\tsequence\tcount\n";
+    let header = "donor\tgene\tallele_name\tsequence\tcount\n";
     let lines = [
         "D1\tIGHV1-2\tIGHV1-2*04\tACGTACGG\t60",
         "D1\tIGHV1-2\tIGHV1-2*02\tACGTACGT\t60",
@@ -397,7 +397,7 @@ fn a_row_without_its_number_of_reads_is_named() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("found.tsv"),
-        "case\tgene\tallele_name\tcount\nD1\tIGHV1-2\tIGHV1-2*01\t80\nD1\tIGHV1-2\tIGHV1-2*02\t\n",
+        "donor\tgene\tallele_name\tcount\nD1\tIGHV1-2\tIGHV1-2*01\t80\nD1\tIGHV1-2\tIGHV1-2*02\t\n",
     )
     .unwrap();
     let said = failed(
@@ -423,10 +423,13 @@ fn a_row_without_its_number_of_reads_is_named() {
 #[test]
 fn a_row_without_its_donor_or_its_allele_is_refused_and_no_donor_is_made_up() {
     let dir = tempfile::tempdir().unwrap();
-    let header = "well\tcase\tgene\tallele_name\tsequence\tcount";
+    let header = "well\tdonor\tgene\tallele_name\tsequence\tcount";
     let whole = "1\tD1\tIGHV1-2\tIGHV1-2*01\tACGTACGTACGTACGTACGT\t80";
     for (row, column) in [
-        ("1\t\tIGHV1-2\tIGHV1-2*02\tACGTACGTACGTACGAACGT\t70", "case"),
+        (
+            "1\t\tIGHV1-2\tIGHV1-2*02\tACGTACGTACGTACGAACGT\t70",
+            "donor",
+        ),
         ("1\tD1\tIGHV1-2\t\tACGTACGTACGTACGAACGT\t70", "allele_name"),
     ] {
         std::fs::write(
@@ -463,7 +466,7 @@ fn with_few_reads_a_donor_with_one_allele_is_undecided() {
     let at = dir.path();
     std::fs::write(
         at.join("found.tsv"),
-        "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+        "well\tdonor\tgene\tallele_name\tsequence\tcount\n\
          1\tD1\tG\tG*01\tAAAA\t5\n\
          2\tD2\tG\tG*01\tAAAA\t20\n\
          3\tD3\tG\tG*01\tAAAA\t400\n",
@@ -506,7 +509,7 @@ fn donors_whose_names_are_equal_as_numbers_are_told_apart() {
             "genotype",
             "found.tsv",
             "out.tsv",
-            "--case-column",
+            "--donor-column",
             "donor",
         ],
     );
@@ -533,7 +536,7 @@ fn the_copies_of_a_gene_are_those_of_its_alleles_together() {
     // not considered, and neither are its copies.
     std::fs::write(
         at.join("found.tsv"),
-        "well\tcase\tgene\tallele_name\tsequence\tcount\tcopies\n\
+        "well\tdonor\tgene\tallele_name\tsequence\tcount\tcopies\n\
          1\tD1\tG\tG*01\tAAAA\t100\t1.2\n\
          9\tD1\tG\tG*01\tAAAA\t100\t0.8\n\
          1\tD1\tG\tG*02\tAAAG\t90\t0.9\n\
@@ -583,7 +586,7 @@ fn donors_who_lost_the_genes_next_to_the_join_are_named() {
     // Eight donors with one allele of every gene; one of them, in the
     // second table, without the four genes next to the D genes.
     let found = |lost: &[&str]| -> String {
-        let mut rows = "case\tgene\tallele_name\tsequence\tcount\n".to_string();
+        let mut rows = "donor\tgene\tallele_name\tsequence\tcount\n".to_string();
         for donor in 1..=8 {
             for (i, gene) in V.iter().enumerate() {
                 if donor != 3 || !lost.contains(gene) {
@@ -620,7 +623,7 @@ fn an_allele_that_is_with_another_in_every_donor_is_no_allele_of_the_gene() {
     // quarter with each alone, half with both). In the second table a
     // sequence of another gene goes under the name of G in all of them.
     let found = |other: bool| -> String {
-        let mut rows = "case\tgene\tallele_name\tsequence\tcount\n".to_string();
+        let mut rows = "donor\tgene\tallele_name\tsequence\tcount\n".to_string();
         for donor in 0..40 {
             let mut carried = match donor % 4 {
                 0 => vec![("G*01", "AAAA")],

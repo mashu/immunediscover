@@ -8,8 +8,8 @@
 //! stand for.
 //!
 //! A sample is measured per well (`copies`, `evidence`, `relation`,
-//! `usual_parent_ratio`); donors are counted per case (`donors_seen`,
-//! `carriers`, `segregates`): two wells that hold the same case are one
+//! `usual_parent_ratio`); donors are counted by name (`donors_seen`,
+//! `carriers`, `segregates`): two wells that hold the same donor are one
 //! donor.
 
 use std::collections::HashMap;
@@ -74,9 +74,9 @@ pub fn observations_of(
     columns: &VariantColumns<'_>,
     distance: Option<&str>,
 ) -> Result<(Vec<Observation>, Vec<Donor>)> {
-    let (wells, cases, genes, names, sequences) = (
+    let (wells, donors, genes, names, sequences) = (
         table.written(columns.well)?,
-        table.written(columns.case)?,
+        table.written(columns.donor)?,
         table.written(columns.gene)?,
         table.written(columns.name)?,
         table.written(columns.sequence)?,
@@ -100,7 +100,7 @@ pub fn observations_of(
         let reads = reads_at(&count, row);
         observations.add(Row {
             well: &wells[row],
-            case: &cases[row],
+            donor: &donors[row],
             gene: &genes[row],
             nearest: &names[row],
             sequence: &sequences[row],
@@ -225,9 +225,9 @@ fn column(name: &str, rows: &[Option<&Observation>]) -> Option<Column> {
 /// Add evidence columns to the reported rows.
 ///
 /// `observations` are all sequences of the run, one per sequence and
-/// well, before any abundance cut; `donors` gives well and case of the
-/// well numbers in them. Wells with the same case hold the same donor.
-/// Rows of `reported` are matched by well, case and the sequence in
+/// well, before any abundance cut; `donors` gives well and donor of the
+/// well numbers in them. Wells with the same donor are one donor.
+/// Rows of `reported` are matched by well, donor and the sequence in
 /// `sequence_column`. `which` are the columns to add, out of [`COLUMNS`].
 pub fn add_evidence_columns(
     reported: &mut Frame,
@@ -242,12 +242,12 @@ pub fn add_evidence_columns(
 
     let mut by_key: HashMap<(&str, &str, &str), &Observation> = HashMap::new();
     for o in &observations {
-        let (well, case) = &donors[o.well];
-        by_key.insert((well.as_str(), case.as_str(), o.sequence.as_str()), o);
+        let (well, donor) = &donors[o.well];
+        by_key.insert((well.as_str(), donor.as_str(), o.sequence.as_str()), o);
     }
-    let (wells, cases, sequences) = (
+    let (wells, donors, sequences) = (
         reported.written("well")?,
-        reported.written("case")?,
+        reported.written("donor")?,
         reported.written(sequence_column)?,
     );
     let rows: Vec<Option<&Observation>> = (0..reported.nrows())
@@ -255,7 +255,7 @@ pub fn add_evidence_columns(
             by_key
                 .get(&(
                     wells[row].as_str(),
-                    cases[row].as_str(),
+                    donors[row].as_str(),
                     sequences[row].as_str(),
                 ))
                 .copied()
@@ -286,8 +286,8 @@ mod tests {
         clusters_in(donors, |well| format!("D{well}"))
     }
 
-    /// `wells` wells; `case` names the donor of each.
-    fn clusters_in(wells_on_plate: i64, case: impl Fn(i64) -> String) -> Frame {
+    /// `wells` wells; `donor` names the donor of each.
+    fn clusters_in(wells_on_plate: i64, donor: impl Fn(i64) -> String) -> Frame {
         let donors = wells_on_plate;
         let mut wells = Vec::new();
         let mut names = Vec::new();
@@ -319,8 +319,8 @@ mod tests {
         }
         Frame::from_columns([
             (
-                "case",
-                Column::from_strings(wells.iter().map(|well| case(*well))),
+                "donor",
+                Column::from_strings(wells.iter().map(|well| donor(*well))),
             ),
             ("well", Column::from_ints(wells)),
             ("sseqid", Column::from_strings(names)),
@@ -388,7 +388,7 @@ mod tests {
         let all = Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|r| r.0))),
             (
-                "case",
+                "donor",
                 Column::from_strings(rows.iter().map(|r| format!("D{}", r.0))),
             ),
             ("sseqid", Column::from_strings(rows.iter().map(|r| r.1))),
@@ -487,7 +487,7 @@ mod tests {
             Frame::from_columns([
                 ("well", Column::from_ints(rows.iter().map(|r| r.0))),
                 (
-                    "case",
+                    "donor",
                     Column::from_strings(rows.iter().map(|r| format!("D{}", r.0))),
                 ),
                 ("gene", Column::from_strings(rows.iter().map(|r| r.1))),
@@ -503,7 +503,7 @@ mod tests {
         };
         let columns = VariantColumns {
             well: "well",
-            case: "case",
+            donor: "donor",
             gene: "gene",
             name: "allele_name",
             sequence: "sequence",

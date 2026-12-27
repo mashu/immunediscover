@@ -207,7 +207,7 @@ pub fn blastn(query: &Path, database: &Path, output_gz: &Path, extra_args: &str)
 
 pub(super) fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
     let unique = reads
-        .select(&["well", "case", "name", "genomic_sequence"])?
+        .select(&["well", "donor", "name", "genomic_sequence"])?
         .unique();
     let mut out = compress::create_work_file(path, false)?;
     for row in 0..unique.nrows() {
@@ -217,7 +217,7 @@ pub(super) fn write_query_fasta(path: &Path, reads: &Frame) -> Result<()> {
             ">{} {} {}\n{}",
             cell("name")?,
             cell("well")?,
-            cell("case")?,
+            cell("donor")?,
             cell("genomic_sequence")?
         )
         .map_err(|e| Error::io(path, e))?;

@@ -627,9 +627,9 @@ mod tests {
     fn every_line_is_a_row() {
         // In a table of one column an empty line is the row whose cell
         // is empty: three rows here, two of them empty.
-        let frame = table("case\n\nD1\n\n");
+        let frame = table("donor\n\nD1\n\n");
         assert_eq!(
-            frame.strs("case").unwrap(),
+            frame.strs("donor").unwrap(),
             [None, Some("D1".to_string()), None]
         );
         // Without a line end after the last line the line is a row all
@@ -723,7 +723,7 @@ mod tests {
     fn a_carriage_return_without_a_line_feed_is_refused() {
         let tsv = ReadOptions::tsv();
         // The line ends of old Mac programs: the whole file is one line.
-        let old_mac = refused("case\tcount\rD1\t5\rD2\t6\r", &tsv);
+        let old_mac = refused("donor\tcount\rD1\t5\rD2\t6\r", &tsv);
         assert!(
             old_mac.starts_with("t.tsv: line 1 holds a carriage return that no line feed follows."),
             "{old_mac}"
@@ -751,7 +751,7 @@ mod tests {
     #[test]
     fn text_that_is_not_utf8_is_refused_with_its_line() {
         // "Zoë" in Windows-1252: the byte 0xEB is no character in UTF-8.
-        let text = b"case\tcount\nD1\t5\nZo\xeb\t6\n";
+        let text = b"donor\tcount\nD1\t5\nZo\xeb\t6\n";
         let error = read_in_blocks(text, &ReadOptions::tsv(), 1 << 20)
             .unwrap_err()
             .to_string();
@@ -776,8 +776,9 @@ mod tests {
     #[test]
     fn a_line_that_repeats_the_first_line_is_no_row() {
         // Two tables written one after another, as `cat` does it: the
-        // first line of the second is no read of a donor called "case".
-        let text = "well\tcase\tcount\n1\tD1\t5\nwell\tcase\tcount\n2\tD2\t6\nwell\tcase\tcount\n";
+        // first line of the second is no read of a donor called "donor".
+        let text =
+            "well\tdonor\tcount\n1\tD1\t5\nwell\tdonor\tcount\n2\tD2\t6\nwell\tdonor\tcount\n";
         let options = ReadOptions::tsv();
         let path = Path::new(FILE);
         let mut rows = Rows::new(&options, path);
@@ -794,8 +795,8 @@ mod tests {
 
         // One name alone can be a value of its column, and names that
         // were given with the options stand in no line of the file.
-        let frame = table("case\ncase\nD1\n");
-        assert_eq!(cells(&frame, "case"), ["case", "D1"]);
+        let frame = table("donor\ndonor\nD1\n");
+        assert_eq!(cells(&frame, "donor"), ["donor", "D1"]);
         let named = ReadOptions::tsv().header(&["a", "b"]);
         let frame = read("a\tb\n1\t2\n", &named).unwrap();
         assert_eq!(frame.nrows(), 2);
@@ -872,7 +873,7 @@ mod tests {
 
     #[test]
     fn the_kind_of_a_column_is_found_unless_it_is_text_by_name_or_by_order() {
-        let text = "well\tlabel\tcase\tcount\n1\t12\t007\t5\n2\t13\t12.10\t6\n";
+        let text = "well\tlabel\tdonor\tcount\n1\t12\t007\t5\n2\t13\t12.10\t6\n";
         let frame = table(text);
         assert_eq!(frame.column("well").unwrap(), &Column::from_ints([1, 2]));
         assert_eq!(frame.column("label").unwrap(), &Column::from_ints([12, 13]));

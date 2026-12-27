@@ -27,7 +27,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
         at,
         "novel.tsv",
         format!(
-            "case\tallele_name\tsequence\n\
+            "donor\tallele_name\tsequence\n\
              D01\tIGHV1-1*01\t{first}\n\
              D02\tIGHV1-1*01\t{first}\n\
              D03\tIGHV1-1*02\t{second}\n"
@@ -43,7 +43,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
             "novel.fasta",
             "--not-in",
             "db.fasta",
-            "--min-cases",
+            "--min-donors",
             "2",
         ],
     );
@@ -523,7 +523,7 @@ fn new_sequences_that_are_not_carried_like_alleles_are_named_when_they_are_writt
     // is no news: every donor can have a common allele.
     std::fs::write(
         at.join("found.tsv"),
-        "case\tallele_name\tsequence\tsegregates\n\
+        "donor\tallele_name\tsequence\tsegregates\n\
          D1\tG*01\tACGT\tfalse\nD2\tG*01\tACGT\tfalse\n\
          D1\tG*01_S1\tACGA\tfalse\nD2\tG*01_S1\tACGA\tfalse\nD3\tG*01_S1\tACGA\ttrue\n\
          D1\tG*01_S2\tACGC\tfalse\nD2\tG*01_S2\tACGC\ttrue\nD3\tG*01_S2\tACGC\ttrue\n\
@@ -547,7 +547,7 @@ fn new_sequences_that_are_not_carried_like_alleles_are_named_when_they_are_writt
     assert!(!said(&[]).contains(sign));
 }
 
-/// An allele that a single donor has is left out by `--min-cases 2`, and
+/// An allele that a single donor has is left out by `--min-donors 2`, and
 /// that donor will look homozygous. The command says so where the file is to
 /// be added to a database, and only when something is left out.
 #[test]
@@ -558,25 +558,25 @@ fn what_leaving_out_the_allele_of_one_donor_means_is_said() {
     write(
         at,
         "novel.tsv",
-        "case\tallele_name\tsequence\nD1\tG1*02\tACGTACGG\nD2\tG1*02\tACGTACGG\nD2\tG1*03\tACGTACGC\n",
+        "donor\tallele_name\tsequence\nD1\tG1*02\tACGTACGG\nD2\tG1*02\tACGTACGG\nD2\tG1*03\tACGTACGC\n",
     );
     let said = |options: &[&str]| {
         let command = ["table", "to-fasta", "novel.tsv", "novel.fasta"];
         quiet(at, &[&command[..], options].concat())
     };
     let left_out = "analyze genotype` calls it homozygous, with `copies` near 1";
-    let of_two = said(&["--not-in", "db.fasta", "--min-cases", "2"]);
+    let of_two = said(&["--not-in", "db.fasta", "--min-donors", "2"]);
     assert!(
         of_two.contains("1 of 2 sequences were found in at least 2 donors")
             && of_two.contains(left_out),
         "{of_two}"
     );
-    assert!(!said(&["--min-cases", "2"]).contains(left_out));
+    assert!(!said(&["--min-donors", "2"]).contains(left_out));
     assert!(!said(&["--not-in", "db.fasta"]).contains(left_out));
     write(
         at,
         "novel.tsv",
-        "case\tallele_name\tsequence\nD1\tG1*02\tACGTACGG\nD2\tG1*02\tACGTACGG\n",
+        "donor\tallele_name\tsequence\nD1\tG1*02\tACGTACGG\nD2\tG1*02\tACGTACGG\n",
     );
-    assert!(!said(&["--not-in", "db.fasta", "--min-cases", "2"]).contains(left_out));
+    assert!(!said(&["--not-in", "db.fasta", "--min-donors", "2"]).contains(left_out));
 }

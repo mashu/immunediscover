@@ -2,7 +2,7 @@
   "about": "A cell is the text between two tabs, quotation marks and all: no mark is taken away, and two marks are two.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "note"
   ],
   "rows": [

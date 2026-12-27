@@ -49,7 +49,7 @@ pub(super) fn untrimmed_rows(failed: &Frame, library: &Library) -> Result<Frame>
     // Of one allele in a donor, the matched part with most reads first.
     let mut rows = rank_clusters(&rows, usize::MAX)?.sorted(&[
         SortKey::asc("well"),
-        SortKey::asc("case"),
+        SortKey::asc("donor"),
         SortKey::asc("gene"),
         SortKey::asc("sseqid"),
         SortKey::desc("full_count"),
@@ -92,7 +92,7 @@ pub(super) fn under(table: &Frame, below: &Frame) -> Result<Frame> {
 /// sequence in a donor.
 pub(super) const REPORTED: VariantColumns<'static> = VariantColumns {
     well: "well",
-    case: "case",
+    donor: "donor",
     gene: "gene",
     name: "allele_name",
     sequence: "aln_qseq",

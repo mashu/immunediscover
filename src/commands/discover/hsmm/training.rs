@@ -44,7 +44,7 @@ const ALLELES: usize = 2;
 
 /// A known allele in a well, with one version of its signals.
 struct Seen {
-    case: String,
+    donor: String,
     gene: String,
     well: String,
     sequence: String,
@@ -59,7 +59,7 @@ impl Seen {
     /// The rows of the table of the search of the known alleles.
     fn rows(known: &Frame) -> Result<Vec<Seen>> {
         let text = |name: &str| known.written(name);
-        let (case, gene, well) = (text("case")?, text("gene")?, text("well")?);
+        let (donor, gene, well) = (text("donor")?, text("gene")?, text("well")?);
         let sequence = text("sequence")?;
         let (count, full_count) = (known.ints("count")?, known.ints("full_count")?);
         let signals: Vec<Vec<String>> = FLANK_COLUMNS
@@ -68,7 +68,7 @@ impl Seen {
             .collect::<Result<_>>()?;
         Ok((0..known.nrows())
             .map(|row| Seen {
-                case: case[row].clone(),
+                donor: donor[row].clone(),
                 gene: gene[row].clone(),
                 well: well[row].clone(),
                 sequence: sequence[row].clone(),
@@ -203,7 +203,7 @@ impl Training {
             by_gene
                 .entry(&row.gene)
                 .or_default()
-                .entry(&row.case)
+                .entry(&row.donor)
                 .or_default()
                 .push(row);
         }
@@ -315,7 +315,7 @@ mod tests {
         };
         let known = Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|row| row.0))),
-            ("case", text(&|row| format!("D{}", row.0))),
+            ("donor", text(&|row| format!("D{}", row.0))),
             ("gene", text(&|row| row.1.to_string())),
             ("sequence", text(&|row| row.2.to_string())),
             ("count", Column::from_ints(rows.iter().map(|row| row.3))),
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn versions_that_a_read_cuts_short_are_counted_and_none_is_not_said() {
         let of = |heptamer: &str| Seen {
-            case: "D1".to_string(),
+            donor: "D1".to_string(),
             gene: "G1".to_string(),
             well: "1".to_string(),
             sequence: "AAAA".to_string(),

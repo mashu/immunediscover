@@ -71,6 +71,10 @@ const SHEET_CAUSES: &[(&str, &str)] = &[
     ("half-a-pair", "index but no"),
     ("no-donor", "has indices but no donor"),
     (
+        "renamed-column",
+        "The column 'case' is called 'donor' since immunediscover 0.18.0",
+    ),
+    (
         "blank-beside",
         "which differ only in blanks before or after the name",
     ),
@@ -249,7 +253,7 @@ fn an_index_sheet_gives_the_wells_of_the_shared_cases() {
                         well,
                         row.forward_index.as_str(),
                         row.reverse_index.as_str(),
-                        row.case.as_str(),
+                        row.donor.as_str(),
                     )
                 })
                 .collect();
@@ -264,7 +268,7 @@ fn an_index_sheet_gives_the_wells_of_the_shared_cases() {
                         well["well"].as_u64().ok_or("well is no number")?,
                         text("forward_index")?,
                         text("reverse_index")?,
-                        text("case")?,
+                        text("donor")?,
                     ))
                 })
                 .collect::<Result<Vec<_>, String>>()?;

@@ -124,9 +124,9 @@ impl WorkLayout {
 ///
 /// Two runs on the same reads and database would write the same files.
 /// The second one is refused with a message instead of being left to
-/// corrupt the first. The lock is a file holding the process number
-/// ([`Lock`]); one left behind by a run that was killed is recognised
-/// and replaced.
+/// corrupt the first. The lock is a file that says what it is and holds
+/// the process number ([`Lock`]); one left behind by a run that was
+/// killed is recognised and replaced.
 #[derive(Debug)]
 pub struct RunLock {
     _lock: Lock,
@@ -339,11 +339,12 @@ mod tests {
         drop(lock);
         assert!(!dir.path().join("lock").exists());
         // A lock left by a process that no longer exists is replaced.
-        std::fs::write(dir.path().join("lock"), "4294967294").unwrap();
+        let first = crate::io::lock::FIRST_LINE;
+        std::fs::write(dir.path().join("lock"), format!("{first}\n4294967294\n")).unwrap();
         let _lock = RunLock::acquire(dir.path()).unwrap();
         assert_eq!(
             std::fs::read_to_string(dir.path().join("lock")).unwrap(),
-            crate::platform::process_id().to_string()
+            format!("{first}\n{}\n", crate::platform::process_id())
         );
     }
 

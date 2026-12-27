@@ -49,7 +49,7 @@ the columns divide as follows.
   reads, its amount of DNA, the sequences beside it there. Two wells of
   a donor are two measurements of the same donor.
 - **Donors are counted once.** `donors_seen` and `carriers` count
-  donors, by their name in `case`, and `segregates` is decided on them.
+  donors, by their name in `donor`, and `segregates` is decided on them.
   A donor is seen with a sequence, or carries it, when one of its wells
   does. A sequence that only the two wells of one donor hold is seen in
   one donor and carried by one: nothing another donor confirms.

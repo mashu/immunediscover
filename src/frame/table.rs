@@ -149,6 +149,24 @@ impl Frame {
         self.names.iter().any(|n| n == name)
     }
 
+    /// Whether the table has the column `name`, for a column that a
+    /// command reads when it is there. A table that has it under the name
+    /// it had in an earlier version (`crate::renamed`) is refused: read
+    /// as if it had none, it would give another result without a word.
+    pub fn has_column_as_named_now(&self, name: &str) -> Result<bool> {
+        if self.has_column(name) {
+            return Ok(true);
+        }
+        match crate::renamed::column_note(name, &self.names) {
+            Some(_) => Err(Error::MissingColumn {
+                file: self.file().map(str::to_string),
+                column: name.to_string(),
+                available: self.names.clone(),
+            }),
+            None => Ok(false),
+        }
+    }
+
     pub fn index_of(&self, name: &str) -> Result<usize> {
         self.names
             .iter()
@@ -495,7 +513,7 @@ mod tests {
         // Names in line 1, rows in lines 2, 3, 5 and 7: lines 4 and 6
         // hold no row.
         let mut table = Frame::from_columns([(
-            "case",
+            "donor",
             Column::Str(vec![
                 Some("d1".into()),
                 Some("d2".into()),
@@ -516,9 +534,9 @@ mod tests {
                 "plate.tsv: line 7"
             ]
         );
-        let refused = table.require_cells(&["case"]).unwrap_err().to_string();
+        let refused = table.require_cells(&["donor"]).unwrap_err().to_string();
         assert!(
-            refused.starts_with("plate.tsv: line 5 has nothing in the column case."),
+            refused.starts_with("plate.tsv: line 5 has nothing in the column donor."),
             "{refused}"
         );
         // Of some of the rows the lines are no longer known: the row is

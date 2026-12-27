@@ -19,7 +19,7 @@ const READS: usize = 60;
 fn plate(dir: &Path, spilled: [usize; GENES]) {
     let mut rng = Generator(0x5EED_0FA5_B111);
     let mut database = String::new();
-    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
+    let mut reads = String::from("well\tdonor\tname\tgenomic_sequence\texpected_errors\n");
     let mut number = 0;
     let donors: Vec<String> = (1..=8)
         .map(|n| format!("D{n:02}"))
@@ -91,10 +91,10 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
     plate(dir.path(), [9, 9, 9, 9, 4, 4, 4, 4]);
     let (result, said) = searched(dir.path());
     let of = |name: &str| column(&result, name);
-    let (cases, alleles) = (of("case"), of("allele_name"));
-    let rows = |case: &str| -> Vec<usize> {
+    let (donors, alleles) = (of("donor"), of("allele_name"));
+    let rows = |donor: &str| -> Vec<usize> {
         (0..result.nrows())
-            .filter(|&row| cases[row] == case)
+            .filter(|&row| donors[row] == donor)
             .collect()
     };
 
@@ -136,11 +136,11 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
     // Nobody else is marked, the well the reads came from least of all:
     // what any other well would bring to it, it lacks.
     for row in (0..result.nrows()).filter(|row| !east.contains(row)) {
-        assert_eq!(of("donor_alleles_few_reads")[row], "0", "{}", cases[row]);
+        assert_eq!(of("donor_alleles_few_reads")[row], "0", "{}", donors[row]);
         let ratio: f64 = of("donor_spill_log10_ratio")[row].parse().unwrap();
-        assert!(ratio < 0.0, "{ratio} of {}", cases[row]);
+        assert!(ratio < 0.0, "{ratio} of {}", donors[row]);
         for name in ["donor_possible_spill", "allele_few_reads"] {
-            assert_eq!(of(name)[row], "false", "{name} of {}", cases[row]);
+            assert_eq!(of(name)[row], "false", "{name} of {}", donors[row]);
         }
         for name in [
             "donor_spill_from",
@@ -148,7 +148,7 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
             "spill_from",
             "spill_from_count",
         ] {
-            assert_eq!(of(name)[row], "", "{name} of {}", cases[row]);
+            assert_eq!(of(name)[row], "", "{name} of {}", donors[row]);
         }
     }
     // What the mark rests on: the eight alleles, with their reads here
@@ -156,8 +156,8 @@ fn a_donor_with_the_alleles_of_another_well_in_few_reads_is_marked() {
     let rests = table(dir.path().join("rests-on.tsv.gz"));
     assert_eq!(rests.nrows(), 8);
     let on = |name: &str| column(&rests, name);
-    assert!(on("case").iter().all(|case| case == "east"));
-    assert!(on("other_case").iter().all(|case| case == "west"));
+    assert!(on("donor").iter().all(|donor| donor == "east"));
+    assert!(on("other_donor").iter().all(|donor| donor == "west"));
     assert_eq!(on("count"), ["9", "9", "9", "9", "4", "4", "4", "4"]);
     assert_eq!(on("other_count"), ["60"; 8]);
     assert_eq!(
@@ -221,7 +221,7 @@ fn a_plate_without_reads_of_other_wells_marks_nobody_and_keeps_its_rows() {
     let (spilled, _) = searched(other.path());
     assert_eq!(spilled.names(), names);
     let lines = |frame: &immunediscover::frame::Frame| -> Vec<String> {
-        let kept: Vec<Vec<String>> = ["case", "allele_name", "count", "ratio"]
+        let kept: Vec<Vec<String>> = ["donor", "allele_name", "count", "ratio"]
             .iter()
             .map(|name| column(frame, name))
             .collect();
@@ -264,11 +264,11 @@ fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
         .collect();
     let mut reads = Reads::new();
     for gene in &genes {
-        for (well, case) in &wells {
-            let own = usize::from(case == "west");
-            reads.add(*well, case, &gene.read(&gene.alleles[own]), 60);
+        for (well, donor) in &wells {
+            let own = usize::from(donor == "west");
+            reads.add(*well, donor, &gene.read(&gene.alleles[own]), 60);
             if *well == 10 {
-                reads.add(*well, case, &gene.read(&gene.alleles[1]), 9);
+                reads.add(*well, donor, &gene.read(&gene.alleles[1]), 9);
             }
         }
     }
@@ -294,7 +294,7 @@ fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
     let marked = rows_with(&found, &[("well", "10")]);
     assert_eq!(marked.len(), 16, "eight alleles of its own, eight of west");
     for row in &marked {
-        assert_eq!(row["case"], "east");
+        assert_eq!(row["donor"], "east");
         assert_eq!(row["donor_possible_spill"], "true");
         assert_eq!(row["donor_spill_from"], "west");
         assert_eq!(row["donor_alleles_few_reads"], "8");
@@ -307,7 +307,7 @@ fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
     let clean = rows_with(&found, &[("well", "12")]);
     assert_eq!(clean.len(), 8);
     for row in &clean {
-        assert_eq!(row["case"], "east");
+        assert_eq!(row["donor"], "east");
         assert_eq!(row["donor_possible_spill"], "false");
         assert_eq!(row["donor_alleles_few_reads"], "0");
         assert_eq!(row["allele_few_reads"], "false");
@@ -315,8 +315,8 @@ fn spill_over_is_a_matter_of_the_well_not_of_the_donor() {
         assert_eq!(row["count"], "60");
     }
     // Nobody else is marked.
-    for row in found.iter().filter(|row| row["case"] != "east") {
-        assert_eq!(row["donor_possible_spill"], "false", "{}", row["case"]);
+    for row in found.iter().filter(|row| row["donor"] != "east") {
+        assert_eq!(row["donor_possible_spill"], "false", "{}", row["donor"]);
     }
     // What the mark rests on names the two wells.
     let rests_on = rows_of(&table(dir.path().join("rests-on.tsv.gz")));
@@ -361,7 +361,7 @@ fn marked(
     let mut marked: Vec<(String, String)> = rows_of(&found)
         .into_iter()
         .filter(|row| row["donor_possible_spill"] == "true")
-        .map(|row| (row["case"].clone(), row["donor_spill_from"].clone()))
+        .map(|row| (row["donor"].clone(), row["donor_spill_from"].clone()))
         .collect();
     marked.dedup();
     marked

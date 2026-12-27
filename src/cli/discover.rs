@@ -90,7 +90,7 @@ const OUTPUT: &str = "Output";
 #[derive(Debug, Args)]
 pub struct AllelesArgs {
     /// Reads of the plate, one row per read: the table written by
-    /// `preprocess demultiplex` (columns well, case, name, genomic_sequence)
+    /// `preprocess demultiplex` (columns well, donor, name, genomic_sequence)
     #[arg(verbatim_doc_comment, value_name = "READS", required = true)]
     input: Option<PathBuf>,
     /// Known alleles (FASTA, names like IGHV1-69*01)

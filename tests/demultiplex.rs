@@ -166,7 +166,7 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
         column(&reads, "name"),
         ["read1", "read2", "read3", "read4", "library2_read1"]
     );
-    assert_eq!(column(&reads, "case"), ["D1", "D3", "D1", "D3", "D3"]);
+    assert_eq!(column(&reads, "donor"), ["D1", "D3", "D1", "D3", "D3"]);
 
     // A read without a name cannot be told apart from any other.
     write(at, "nameless.fastq", fastq(&[("", of_d1(INSERT))]));
@@ -327,7 +327,7 @@ fn output_with_and_without_gz_names_the_same_files() {
 /// A well that no read was given to has no row in the table of the
 /// reads, nor in any table made from it. The log names it by its number,
 /// and its row of the table of the wells says that it has no read; a
-/// well that --case-pattern leaves out was not asked for.
+/// well that --donor-pattern leaves out was not asked for.
 #[test]
 fn a_well_without_a_read_is_named_and_has_its_row() {
     let dir = tempfile::tempdir().unwrap();
@@ -372,14 +372,14 @@ fn a_well_without_a_read_is_named_and_has_its_row() {
         ]
         .map(|row| row.map(str::to_string))
     );
-    let said = demultiplex("some.tsv", &["--case-pattern", "^D"]);
+    let said = demultiplex("some.tsv", &["--donor-pattern", "^D"]);
     assert!(
         said.contains("1 well of the index sheet got no read: 4."),
         "{said}"
     );
     assert_eq!(rows(&text(at, "some.tsv.wells.tsv")).len(), 4);
     // Nothing to say when every well has reads.
-    let said = demultiplex("full.tsv", &["--case-pattern", "^D[13]$"]);
+    let said = demultiplex("full.tsv", &["--donor-pattern", "^D[13]$"]);
     assert!(!said.contains("got no read"), "{said}");
 }
 
@@ -693,7 +693,7 @@ fn a_sheet_with_a_row_that_is_another_turned_round_is_refused_naming_both() {
         ],
     );
     let reads = table(at.join("array.tsv.gz"));
-    assert_eq!(column(&reads, "case"), ["donor-A", "donor-B"]);
+    assert_eq!(column(&reads, "donor"), ["donor-A", "donor-B"]);
 }
 
 /// A FASTQ quality character for `quality`.
@@ -993,14 +993,14 @@ fn every_result_with_split_has_a_folder_of_its_own() {
     assert_eq!(text(at, "b.tsv.split/D3.fastq"), d1);
 }
 
-/// `well` and `case` of every read of a demultiplexed table, as
-/// `well:case`.
+/// `well` and `donor` of every read of a demultiplexed table, as
+/// `well:donor`.
 fn wells_of(dir: &Path, name: &str) -> Vec<String> {
     let reads = table(dir.join(name));
     column(&reads, "well")
         .into_iter()
-        .zip(column(&reads, "case"))
-        .map(|(well, case)| format!("{well}:{case}"))
+        .zip(column(&reads, "donor"))
+        .map(|(well, donor)| format!("{well}:{donor}"))
         .collect()
 }
 
@@ -1206,12 +1206,12 @@ fn rows_of_the_index_sheet_that_cannot_be_told_apart_are_refused() {
     );
 }
 
-/// The pattern of `--case-pattern` is looked for anywhere in the name of
+/// The pattern of `--donor-pattern` is looked for anywhere in the name of
 /// a donor, as the help says. (It was held to the start of the name:
 /// `1$` kept no donor at all, and the table of outcomes still counted
 /// every read as given to a donor.)
 #[test]
-fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
+fn the_donor_pattern_is_looked_for_anywhere_in_the_name() {
     let (dir, _) = plate_folder();
     let at = dir.path();
     let said = quiet(
@@ -1222,19 +1222,19 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
             "plate.fastq",
             "indices.tsv",
             "ones.tsv",
-            "--case-pattern",
+            "--donor-pattern",
             "1$",
             "--split",
         ],
     );
     let reads = table(at.join("ones.tsv.gz"));
-    let donors: BTreeSet<String> = column(&reads, "case").into_iter().collect();
+    let donors: BTreeSet<String> = column(&reads, "donor").into_iter().collect();
     assert_eq!(
         donors,
         BTreeSet::from(["D01".to_string(), "D11".to_string()])
     );
     assert!(
-        said.contains("--case-pattern '1$': 2 of the 12 donors of the index sheet are kept"),
+        said.contains("--donor-pattern '1$': 2 of the 12 donors of the index sheet are kept"),
         "{said}"
     );
 
@@ -1258,7 +1258,7 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
     );
     // So are the wells, and the files per donor.
     let wells = table(at.join("ones.tsv.wells.tsv"));
-    assert_eq!(column(&wells, "case"), ["D01", "D11"]);
+    assert_eq!(column(&wells, "donor"), ["D01", "D11"]);
     assert_eq!(
         files(&at.join("ones.tsv.split")),
         BTreeSet::from(["D01.fastq".to_string(), "D11.fastq".to_string()])
@@ -1273,13 +1273,13 @@ fn the_case_pattern_is_looked_for_anywhere_in_the_name() {
             "plate.fastq",
             "indices.tsv",
             "none.tsv",
-            "--case-pattern",
+            "--donor-pattern",
             "^1",
         ],
     );
     assert!(
         said.contains(
-            "--case-pattern: the pattern '^1' is found in the name of none of the 12 donors"
+            "--donor-pattern: the pattern '^1' is found in the name of none of the 12 donors"
         ),
         "{said}"
     );

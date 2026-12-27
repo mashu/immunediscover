@@ -51,7 +51,7 @@ pub(super) enum Fate<'a> {
     /// The read carries no pair of indices of the sheet.
     NoIndices,
     /// It carries the pair of a donor that was not asked for
-    /// (`--case-pattern`).
+    /// (`--donor-pattern`).
     DonorLeftOut,
     /// It is shorter than asked for (`--min-length`).
     TooShort,
@@ -242,12 +242,12 @@ mod tests {
         // As it lies: nothing is turned.
         let lies = record("r1;x", "AACGTTTCNGGTA", "ABCDEFGHIJKLM");
         let (fate, turned) = either(&lies).unwrap();
-        assert!(matches!(fate, Fate::Given { well, .. } if well.case == "D1"));
+        assert!(matches!(fate, Fate::Given { well, .. } if well.donor == "D1"));
         assert_eq!(turned, None);
         // The same read from its other end is the same read again.
         let other = record("r1;x", "TACCNGAAACGTT", "MLKJIHGFEDCBA");
         let (fate, turned) = either(&other).unwrap();
-        assert!(matches!(fate, Fate::Given { well, .. } if well.case == "D1"));
+        assert!(matches!(fate, Fate::Given { well, .. } if well.donor == "D1"));
         assert_eq!(turned, Some(lies));
         // The limits hold for it as for any other.
         let short = record("r2", "TACCCGTT", "IIIIIIII");

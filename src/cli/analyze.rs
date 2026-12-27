@@ -21,7 +21,7 @@ pub enum AnalyzeCommand {
     /// reads, and it has few reads beside them. Every sequence of the
     /// table gets one answer, yes, no or unclear, with the two sequences,
     /// the numbers behind the answer and a sentence that says why.
-    /// Donors are counted by the column case: a donor in two wells is
+    /// Donors are counted by the column donor: a donor in two wells is
     /// one donor.
     #[command(
         next_line_help = true,
@@ -85,7 +85,7 @@ impl AnalyzeCommand {
 #[derive(Debug, Args)]
 pub struct ChimeraArgs {
     /// Table of the sequences found per donor: the result of
-    /// `discover alleles` (columns case, allele_name, sequence and count;
+    /// `discover alleles` (columns donor, allele_name, sequence and count;
     /// well is used when it is there). Several rows of a sequence in a
     /// well are one sequence, with the reads of the row that has the most
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
@@ -153,7 +153,7 @@ impl ChimeraArgs {
 #[derive(Debug, Args)]
 pub struct GenotypeArgs {
     /// Table of the alleles found per donor: the result of `search exact`
-    /// (columns case, allele_name, gene and count; sequence and well are
+    /// (columns donor, allele_name, gene and count; sequence and well are
     /// used when they are there)
     #[arg(verbatim_doc_comment, value_name = "TABLE")]
     input: PathBuf,
@@ -163,11 +163,11 @@ pub struct GenotypeArgs {
     /// Column with the donor
     #[arg(
         verbatim_doc_comment,
-        long = "case-column",
+        long = "donor-column",
         value_name = "COLUMN",
-        default_value = "case"
+        default_value = "donor"
     )]
-    case_column: String,
+    donor_column: String,
     /// Column with the allele name
     #[arg(
         verbatim_doc_comment,
@@ -216,7 +216,7 @@ impl GenotypeArgs {
         genotype::run(&GenotypeParams {
             input: self.input,
             output: self.output,
-            case_column: self.case_column,
+            donor_column: self.donor_column,
             allele_column: self.allele_column,
             gene_column: self.gene_column,
             limits: Limits {
@@ -241,11 +241,11 @@ pub struct HaplotypesArgs {
     /// Column with the donor
     #[arg(
         verbatim_doc_comment,
-        long = "case-column",
+        long = "donor-column",
         value_name = "COLUMN",
-        default_value = "case"
+        default_value = "donor"
     )]
-    case_column: String,
+    donor_column: String,
     /// Column with the allele name. The gene of an allele is its name up
     /// to the `*`
     #[arg(
@@ -296,7 +296,7 @@ impl HaplotypesArgs {
             pairs: self.pairs_output,
             same_gene: self.same_gene_output,
             blocks: self.blocks_output,
-            case_column: self.case_column,
+            donor_column: self.donor_column,
             allele_column: self.allele_column,
             gene_order: self.gene_order,
             settings: haplotypes::Settings::new(self.missed, self.min_chromosomes),

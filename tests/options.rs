@@ -11,7 +11,7 @@ use immunediscover::frame::Frame;
 
 /// Reads per donor and allele.
 fn counts(frame: &Frame) -> BTreeMap<(String, String), String> {
-    column(frame, "case")
+    column(frame, "donor")
         .into_iter()
         .zip(column(frame, "allele_name"))
         .zip(column(frame, "count"))
@@ -215,7 +215,7 @@ fn the_parts_of_a_sequence_are_joined_alike_in_every_command() {
     std::fs::write(
         at.join("parts.tsv"),
         format!(
-            "case\tallele_name\tleft\tsequence\tright\n\
+            "donor\tallele_name\tleft\tsequence\tright\n\
              D1\tIGHV1-1*01_S1\t{}\n\
              D2\tIGHV1-2*01_S2\t{}\n",
             first.join("\t"),

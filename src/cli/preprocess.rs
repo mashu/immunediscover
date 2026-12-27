@@ -51,7 +51,7 @@ Guide: https://mashu.github.io/immunediscover/commands/#preprocess-merge-pairs"
     MergePairs(MergePairsArgs),
     /// Split the reads of a plate into donors by their index sequences
     ///
-    /// Writes one table with a row per read: well, donor (case), read name
+    /// Writes one table with a row per read: well, donor, read name
     /// and sequence. The other commands read this table.
     #[command(
         next_line_help = true,
@@ -82,7 +82,7 @@ pub struct DemultiplexArgs {
     #[arg(verbatim_doc_comment, value_name = "FASTQ")]
     reads: PathBuf,
     /// Index sheet: a table with the columns forward_index, reverse_index
-    /// and case; one row per well. An index is written in bases (and the
+    /// and donor; one row per well. An index is written in bases (and the
     /// letters for several bases, like N); every well needs a pair of
     /// indices of its own
     #[arg(verbatim_doc_comment, value_name = "INDICES")]
@@ -145,12 +145,12 @@ pub struct DemultiplexArgs {
     /// written nowhere
     #[arg(
         verbatim_doc_comment,
-        long = "case-pattern",
+        long = "donor-pattern",
         value_name = "PATTERN",
         value_parser = pattern,
         allow_hyphen_values = true
     )]
-    case_pattern: Option<String>,
+    donor_pattern: Option<String>,
 }
 
 impl DemultiplexArgs {
@@ -164,8 +164,8 @@ impl DemultiplexArgs {
             split: self.split,
             array_index: self.forward_array_index.unwrap_or(Requested::None),
             // Checked while the command line was read ([`pattern`]).
-            case_pattern: self
-                .case_pattern
+            donor_pattern: self
+                .donor_pattern
                 .as_deref()
                 .map(patterns::compile)
                 .transpose()?,

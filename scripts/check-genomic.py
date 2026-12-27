@@ -26,7 +26,7 @@ A line per plate:
     false        sequences reported for a donor who does not have them, in the
                  table of `discover alleles` or that of `search exact`. Those
                  in the first that no second donor has do not get into the
-                 database (--min-cases 2)
+                 database (--min-donors 2)
     genotypes    right, undecided (too few reads to say) and wrong
 
 The database of the heavy chain is KIARVA (web/db/kiarva); that of the other
@@ -279,7 +279,7 @@ class Plate:
             for number, (bases, qualities) in enumerate(self.reads):
                 out.write(f"@read{number}\n{bases}\n+\n{qualities}\n")
         with open(folder / "indices.tsv", "w") as out:
-            out.write("forward_index\treverse_index\tcase\n")
+            out.write("forward_index\treverse_index\tdonor\n")
             for number, donor in enumerate(self.donors):
                 out.write(f"{self.indices[number]}\t{self.indices[len(self.donors) + number]}\t{donor}\n")
         with open(folder / "known.fasta", "w") as out:
@@ -293,7 +293,7 @@ def run(args, folder, segment):
 preprocess demultiplex plate.fastq.gz indices.tsv reads.tsv --min-length 40
 discover alleles reads.tsv.gz known.fasta new.tsv -g {segment} {args.discover}
 analyze chimera new.tsv.gz chimeras.tsv
-table to-fasta new.tsv.gz new.fasta --not-in known.fasta --min-cases 2
+table to-fasta new.tsv.gz new.fasta --not-in known.fasta --min-donors 2
 fasta merge known.fasta new.fasta all.fasta
 search exact reads.tsv.gz all.fasta found.tsv -g {segment} {args.exact}
 analyze genotype found.tsv.gz genotypes.tsv {args.genotype}""".splitlines():
@@ -320,9 +320,9 @@ class Judged:
         self.true = {(donor, bases): gene for donor in plate.donors if donor not in plate.few_reads
                      for gene, alleles in plate.carried[donor].items() for bases in alleles}
         everywhere = {(donor, bases) for donor in plate.donors for alleles in plate.carried[donor].values() for bases in alleles}
-        # An allele found in one donor alone is left out by --min-cases 2.
-        found = {(row["case"], row["sequence"]) for row in rows(folder / "found.tsv.gz")}
-        new = {(row["case"], row["sequence"]) for row in rows(folder / "new.tsv.gz") if row["sequence"] not in known}
+        # An allele found in one donor alone is left out by --min-donors 2.
+        found = {(row["donor"], row["sequence"]) for row in rows(folder / "found.tsv.gz")}
+        new = {(row["donor"], row["sequence"]) for row in rows(folder / "new.tsv.gz") if row["sequence"] not in known}
         listed = {bases for _, bases in new} & self.of_two_donors(new) | known
         enough = {key for key in self.true if plate.clean[key] >= ENOUGH}
         self.enough = {key for key in enough if key[1] in listed}
@@ -334,13 +334,13 @@ class Judged:
         # lacks, one of the database can lie in the reads in its place. The
         # program says so by the name of the allele.
         named = "".join(line for line in said.splitlines() if "in donors who may not have" in line)
-        names = {(row["case"], row["sequence"]): row["allele_name"] for row in rows(folder / "found.tsv.gz")}
+        names = {(row["donor"], row["sequence"]): row["allele_name"] for row in rows(folder / "found.tsv.gz")}
         self.false = {(donor, bases) for donor, bases in (found | new) - everywhere
                       if not (names.get((donor, bases), "?") in named and self.ends_elsewhere(plate.carried[donor], bases))}
         self.genotypes, self.wrong = collections.Counter(), []
         self.hidden = 0
         for row in rows(folder / "genotypes.tsv"):
-            donor, gene, called = row["case"], row["gene"], row["genotype"]
+            donor, gene, called = row["donor"], row["gene"], row["genotype"]
             # A somatic variant is no allele: one line has it, and what is
             # found in one donor alone is not looked for.
             alleles = plate.carried[donor].get(gene, set()) - plate.somatic

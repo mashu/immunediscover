@@ -16,12 +16,12 @@ pub struct Plate {
     /// The reads of the gene of the row in its well, every allele once.
     pub gene_count: Vec<i64>,
     /// The reads of the donor of the row in its well, every allele once.
-    pub case_count: Vec<i64>,
+    pub donor_count: Vec<i64>,
     pub allele_share_of_gene: Vec<Option<f64>>,
-    pub gene_share_of_case: Vec<Option<f64>>,
-    pub case_to_cross_case_median_ratio: Vec<Option<f64>>,
-    pub allele_to_cross_case_median_ratio: Vec<Option<f64>>,
-    pub gene_to_cross_case_median_ratio: Vec<Option<f64>>,
+    pub gene_share_of_donor: Vec<Option<f64>>,
+    pub donor_to_cross_donor_median_ratio: Vec<Option<f64>>,
+    pub allele_to_cross_donor_median_ratio: Vec<Option<f64>>,
+    pub gene_to_cross_donor_median_ratio: Vec<Option<f64>>,
 }
 
 /// The rows with every plate column, in a table that holds what the
@@ -32,7 +32,7 @@ pub fn plate_table(rows: &[CountRow], gene_prefix: Option<&str>) -> Result<Frame
     let text = |value: fn(&CountRow) -> &str| Column::from_strings(rows.iter().map(value));
     let mut table = Frame::from_columns([
         (COLUMNS.well, text(|row| &row.well)),
-        (COLUMNS.case, text(|row| &row.case)),
+        (COLUMNS.donor, text(|row| &row.donor)),
         (COLUMNS.gene, text(|row| &row.gene)),
         (COLUMNS.name, text(|row| &row.allele)),
         (COLUMNS.sequence, text(|row| &row.sequence)),
@@ -52,12 +52,13 @@ impl Plate {
         };
         Ok(Plate {
             gene_count: reads("gene_count")?,
-            case_count: reads("case_count")?,
+            donor_count: reads("donor_count")?,
             allele_share_of_gene: table.floats("allele_share_of_gene")?,
-            gene_share_of_case: table.floats("gene_share_of_case")?,
-            case_to_cross_case_median_ratio: table.floats("case_to_cross_case_median_ratio")?,
-            allele_to_cross_case_median_ratio: table.floats("allele_to_cross_case_median_ratio")?,
-            gene_to_cross_case_median_ratio: table.floats("gene_to_cross_case_median_ratio")?,
+            gene_share_of_donor: table.floats("gene_share_of_donor")?,
+            donor_to_cross_donor_median_ratio: table.floats("donor_to_cross_donor_median_ratio")?,
+            allele_to_cross_donor_median_ratio: table
+                .floats("allele_to_cross_donor_median_ratio")?,
+            gene_to_cross_donor_median_ratio: table.floats("gene_to_cross_donor_median_ratio")?,
         })
     }
 }

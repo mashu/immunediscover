@@ -288,7 +288,7 @@ fn table_of(table: &Reads, named: &[Named<'_, '_>]) -> Result<Frame> {
     };
     Frame::from_columns([
         ("well", text(&|named| table.well[named.read].to_string())),
-        ("case", text(&|named| table.case[named.read].to_string())),
+        ("donor", text(&|named| table.donor[named.read].to_string())),
         ("db_name", text(&|named| named.allele.name.clone())),
         ("full_match", text(&|named| positions(named.found.span))),
         (
@@ -418,11 +418,11 @@ impl Search<'_> {
 mod tests {
     use super::*;
 
-    /// A plate of reads, one per line: `well case sequence`.
+    /// A plate of reads, one per line: `well donor sequence`.
     fn reads(lines: &[&str]) -> (tempfile::NamedTempFile, Reads) {
         use std::io::Write;
         let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
-        writeln!(file, "well\tcase\tname\tgenomic_sequence\texpected_errors").unwrap();
+        writeln!(file, "well\tdonor\tname\tgenomic_sequence\texpected_errors").unwrap();
         for (number, line) in lines.iter().enumerate() {
             let cells: Vec<&str> = line.split(' ').collect();
             writeln!(

@@ -14,7 +14,7 @@ pub struct Counts {
     /// How many of these lay the other way and were turned round.
     pub turned: usize,
     /// Reads that carry the pair of indices of a donor that was not asked
-    /// for (`--case-pattern`).
+    /// for (`--donor-pattern`).
     pub left_out: usize,
     /// Reads that carry a pair of indices but are shorter than asked for.
     pub too_short: usize,
@@ -26,7 +26,7 @@ pub struct Counts {
     pub unassigned: usize,
 }
 
-/// The outcome of a read whose donor `--case-pattern` leaves out.
+/// The outcome of a read whose donor `--donor-pattern` leaves out.
 pub const DONOR_LEFT_OUT: &str = "donor left out";
 
 impl Counts {

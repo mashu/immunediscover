@@ -2,7 +2,7 @@
   "about": "A cell may be empty: at the start of a row, between two tabs, and after the last tab.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "count"
   ],
   "rows": [

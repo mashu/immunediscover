@@ -113,7 +113,7 @@ test('the example plate goes through every step', async () => {
   // Messages are written as for a terminal: with colour and drawn charts.
   assert.match(demux.messages, /\x1b\[/);
   const counts = (await wellsTableOf(fs, 'reads-by-donor.tsv')).table;
-  assert.deepEqual(counts.columns, ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length', 'expected_errors_median', 'overlap_mean', 'overlap_differences_mean', 'reads_with_overlap_differences']);
+  assert.deepEqual(counts.columns, ['well', 'donor', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length', 'expected_errors_median', 'overlap_mean', 'overlap_differences_mean', 'reads_with_overlap_differences']);
 
   const exact = await run(fs, 'search', 'exact', 'reads-by-donor.tsv.gz', 'IGHV.fasta', 'known-alleles.tsv', '--gene', 'V');
   assert.equal(exact.code, 0, exact.messages);
@@ -241,6 +241,26 @@ test('a run has removed only the files that were there when it began', () => {
   assert.deepEqual(leftBehind(fs).removed, ['old.tsv']);
 });
 
+test('the page takes the lock of a result by the rule of the program', async () => {
+  // The first line of every lock, as the program writes it (src/io/lock.rs).
+  const source = await readFile(new URL('../src/io/lock.rs', here), 'utf8');
+  const firstLine = /pub const FIRST_LINE: &str =\s*"([^"]+)";/.exec(source)[1];
+  const fasta = (name, bases) => new TextEncoder().encode(`>${name}\n${bases}\n`);
+  const files = new Map([['a.fasta', fasta('IGHV1-1*01', 'ACGT'.repeat(8))], ['b.fasta', fasta('IGHV1-2*01', 'ACGA'.repeat(8))]]);
+  const merge = ['--no-log', 'fasta', 'merge', 'a.fasta', 'b.fasta', 'merged.fasta'];
+  // A file of the user's under the name of the lock, with a number in it: left as it is, and the step refused.
+  const own = new Map([...files, ['merged.fasta.lock', new TextEncoder().encode('4711\n')]]);
+  const refused = await runAsPage(own, ...merge);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.messages, /merged\.fasta\.lock: while the result merged\.fasta is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover/);
+  assert.deepEqual([refused.removed, refused.files.map((file) => file.path)], [[], []]);
+  // A lock that a run of the page left behind is taken over.
+  const left = new Map([...files, ['merged.fasta.lock', new TextEncoder().encode(`${firstLine}\n1\n`)]]);
+  const taken = await runAsPage(left, ...merge);
+  assert.equal(taken.code, 0, taken.messages);
+  assert.deepEqual(taken.removed, ['merged.fasta.lock']);
+});
+
 test('a step that is run a second time computes nothing', async () => {
   const example = await exampleFiles();
   let files = new Map([...example.files].map(([path, file]) => [path, file.bytes()]));
@@ -366,14 +386,14 @@ test('with a blank line in the index sheet, the page shows every donor on the we
   const { model, notes } = await plateFrom({ wells, sheet: { name: 'indices.tsv', blob: blobOf(fs, 'indices.tsv') } });
   assert.deepEqual(notes, []);
   // The program: the donor of line n of the sheet (the header is line 0) is well n.
-  const given = records(wells, ['well', 'case', 'count']);
+  const given = records(wells, ['well', 'donor', 'count']);
   assert.equal(given.length, 96);
-  assert.deepEqual(given.filter((row) => row.count === '0').map((row) => row.case), ['blank-48', 'blank-96']);
+  assert.deepEqual(given.filter((row) => row.count === '0').map((row) => row.donor), ['blank-48', 'blank-96']);
   for (const row of given) {
-    assert.equal(lines[Number(row.well) - (Number(row.well) > 3 ? 1 : 0)].split('\t')[2], row.case, `well ${row.well}`);
+    assert.equal(lines[Number(row.well) - (Number(row.well) > 3 ? 1 : 0)].split('\t')[2], row.donor, `well ${row.well}`);
     // The page: the same donor on the same well, with the reads the program counted.
     const well = model.wells.get(Number(row.well));
-    assert.deepEqual([well.donor, well.reads], [row.case, Number(row.count)], `well ${row.well}`);
+    assert.deepEqual([well.donor, well.reads], [row.donor, Number(row.count)], `well ${row.well}`);
   }
   // 96 donors on wells 1, 2 and 4 to 97: the blank line is a place without a well, and the last donor begins a second plate.
   assert.equal(model.wells.size, 96);
@@ -469,7 +489,7 @@ test('an analysis is kept with its files, opened again, and removed', async () =
   assert.deepEqual(await kept.list(), []);
   const blob = (text) => new Blob([text]);
   const files = [
-    { path: 'indices.tsv', blob: blob('case\nD1\n'), from: 'you', added: 1, copied: true },
+    { path: 'indices.tsv', blob: blob('donor\nD1\n'), from: 'you', added: 1, copied: true },
     { path: 'plate.fastq.gz', blob: blob('reads'), from: 'you', added: 2, copied: false },
     { path: 'out/alleles.tsv.gz', blob: blob('first'), from: 'alleles', added: 3, copied: true },
   ];
@@ -478,7 +498,7 @@ test('an analysis is kept with its files, opened again, and removed', async () =
   const [listed] = await kept.list();
   assert.deepEqual([listed.id, listed.name, listed.steps], [id, 'plate7', ['alleles']]);
   // The size counts what is stored, not the reads that stay on the disk.
-  assert.equal(listed.bytes, 8 + 5);
+  assert.equal(listed.bytes, 9 + 5);
 
   // Opened by a page that knows nothing yet: the files, and which were not copied.
   const again = new Kept(folder, clock);
@@ -964,16 +984,16 @@ test('the files of a step the page no longer has stay listed with a kept analysi
 test('several files become one .zip', async () => {
   assert.equal(await crc32(new Blob(['hello'])), 0x3610a686);
   assert.equal(await crc32(new Blob([])), 0);
-  const files = [{ name: 'alleles.tsv', blob: new Blob(['case\tallele_name\n']) }, { name: 'läufe/pairs.tsv', blob: new Blob(['hello']) }];
+  const files = [{ name: 'alleles.tsv', blob: new Blob(['donor\tallele_name\n']) }, { name: 'läufe/pairs.tsv', blob: new Blob(['hello']) }];
   const zip = new Uint8Array(await (await zipOf(files, new Date(2026, 11, 1, 16, 30, 10))).arrayBuffer());
   const view = new DataView(zip.buffer);
   const text = (from, length) => new TextDecoder().decode(zip.subarray(from, from + length));
   // The first file: its header, its name, its bytes as they are.
   assert.equal(view.getUint32(0, true), 0x04034b50);
   assert.equal(view.getUint16(8, true), 0, 'stored, not compressed');
-  assert.equal(view.getUint32(18, true), 17);
+  assert.equal(view.getUint32(18, true), 18);
   assert.equal(text(30, 11), 'alleles.tsv');
-  assert.equal(text(41, 17), 'case\tallele_name\n');
+  assert.equal(text(41, 18), 'donor\tallele_name\n');
   // The end: two files, and where their list starts.
   const end = zip.length - 22;
   assert.equal(view.getUint32(end, true), 0x06054b50);
@@ -983,7 +1003,7 @@ test('several files become one .zip', async () => {
   // The second entry of the list names the second file and its checksum.
   const second = list + 46 + 11;
   assert.equal(view.getUint32(second + 16, true), 0x3610a686);
-  assert.equal(view.getUint32(second + 42, true), 30 + 11 + 17, 'where the second file starts');
+  assert.equal(view.getUint32(second + 42, true), 30 + 11 + 18, 'where the second file starts');
   assert.equal(text(second + 46, 16), 'läufe/pairs.tsv');
   assert.equal(list + view.getUint32(end + 12, true), end);
 });
@@ -1100,7 +1120,7 @@ test('a chimera is laid between the two sequences it could be joined from, as th
 
 test('the answers of the chimera step are read once per sequence, with its donors', () => {
   const row = (donor, well, name, sequence, count, answer, here, more = {}) => ({
-    case: donor, well: String(well), allele_name: name, sequence, count: String(count), chimera: answer, chimera_in_donor: here,
+    donor, well: String(well), allele_name: name, sequence, count: String(count), chimera: answer, chimera_in_donor: here,
     chimera_reason: 'why', chimera_start: '', chimera_end: '', chimera_overlap: '', chimera_donors: '0', chimera_other_donors: '2', chimera_parent_ratio: '', ...more,
   });
   const joined = { chimera_start: 'A*01', chimera_end: 'A*02', chimera_overlap: '6', chimera_overlap_first: '2', chimera_overlap_last: '7', chimera_start_differences: '4T>A', chimera_end_differences: '1T>A', chimera_donors: '2', chimera_other_donors: '0', chimera_parent_ratio: '0.04', chimera_probability: '0.9871' };
@@ -1119,9 +1139,9 @@ test('the answers of the chimera step are read once per sequence, with its donor
   // A sequence that is never a join has no probability.
   assert.equal(known.probability, null);
   // The error rate of the plate is shown only when the step was asked for it.
-  assert.deepEqual(errorRateOf({ columns: ['case'], rows: [['D1']] }), { asked: false, rate: null });
-  assert.deepEqual(errorRateOf({ columns: ['case', 'chimera_error_rate'], rows: [['D1', '0.0042'], ['D2', '0.0042']] }), { asked: true, rate: 0.0042 });
-  assert.deepEqual(errorRateOf({ columns: ['case', 'chimera_error_rate'], rows: [['D1', '']] }), { asked: true, rate: null });
+  assert.deepEqual(errorRateOf({ columns: ['donor'], rows: [['D1']] }), { asked: false, rate: null });
+  assert.deepEqual(errorRateOf({ columns: ['donor', 'chimera_error_rate'], rows: [['D1', '0.0042'], ['D2', '0.0042']] }), { asked: true, rate: 0.0042 });
+  assert.deepEqual(errorRateOf({ columns: ['donor', 'chimera_error_rate'], rows: [['D1', '']] }), { asked: true, rate: null });
   assert.deepEqual(fresh.rows, [{ donor: 'D1', well: 1, reads: 12, here: 'yes' }, { donor: 'D2', well: 2, reads: 11, here: 'yes' }]);
 });
 
@@ -1139,7 +1159,7 @@ test('reads with one error are counted with their sequence when asked, and nothi
   const boosted = await table(fs, 'with-errors.tsv.gz');
   assert.ok(!plain.columns.includes('absorbed_reads'));
   assert.ok(boosted.columns.includes('absorbed_reads') && boosted.columns.includes('absorbed_sequences'));
-  const byKey = (read) => new Map(records(read, ['case', 'allele_name', 'count', 'absorbed_reads', 'db_distance']).map((row) => [`${row.case} ${row.allele_name}`, row]));
+  const byKey = (read) => new Map(records(read, ['donor', 'allele_name', 'count', 'absorbed_reads', 'db_distance']).map((row) => [`${row.donor} ${row.allele_name}`, row]));
   const [before, after] = [byKey(plain), byKey(boosted)];
   // Everything reported without the option is reported with it, with at
   // least as many reads; and some alleles of donors with few reads are new.
@@ -1171,7 +1191,7 @@ test('the table of reads is blocked gzip with an index, and any part of it can b
   assert.ok(isBlocked(file));
   // Read as a whole by the page, and by an ordinary reader of gzip.
   const whole = await readTable(blob);
-  assert.deepEqual(whole.columns, ['well', 'case', 'name', 'genomic_sequence', 'expected_errors']);
+  assert.deepEqual(whole.columns, ['well', 'donor', 'name', 'genomic_sequence', 'expected_errors']);
   assert.ok(whole.rows.length > 40000);
   const { gunzipSync } = await import('node:zlib');
   const text = new TextDecoder().decode(gunzipSync(file));
@@ -1324,7 +1344,7 @@ test('the plate keeps the two indices of every well, from the sheet or from the 
   assert.deepEqual([fromSheet.wells.get(14).forward, fromSheet.wells.get(14).reverse], ['CCCCCCCC', 'TTGGCCAA']);
   // The table of the wells that demultiplexing writes has them too.
   const fromCounts = new PlateModel();
-  fromCounts.addReadCounts({ columns: ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length'], rows: [['14', 'd14', 'CCCCCCCC', 'TTGGCCAA', '120', '300.0', '1.0']] });
+  fromCounts.addReadCounts({ columns: ['well', 'donor', 'forward_index', 'reverse_index', 'count', 'mean_length', 'std_length'], rows: [['14', 'd14', 'CCCCCCCC', 'TTGGCCAA', '120', '300.0', '1.0']] });
   // A table of wells that says how the pairs of the merged reads differed gives the plate two more measures.
   const merged = new PlateModel();
   merged.addReadCounts({ columns: ['well', 'count', 'mean_length', 'expected_errors_median', 'overlap_mean', 'overlap_differences_mean', 'reads_with_overlap_differences'], rows: [['1', '200', '450.0', '0.31', '140.2', '1.25', '120'], ['2', '100', '450.0', '', '', '', '']] });
@@ -1335,7 +1355,7 @@ test('the plate keeps the two indices of every well, from the sheet or from the 
   // A sheet that was not run here adds no well, and is believed only
   // where it names the donor the well holds.
   const later = new PlateModel();
-  later.addAlleles('found', { columns: ['well', 'case', 'gene', 'allele_name', 'count'], rows: [['14', 'd14', 'G', 'G*01', '9'], ['15', 'someone else', 'G', 'G*01', '9']] });
+  later.addAlleles('found', { columns: ['well', 'donor', 'gene', 'allele_name', 'count'], rows: [['14', 'd14', 'G', 'G*01', '9'], ['15', 'someone else', 'G', 'G*01', '9']] });
   later.addIndices(sheet);
   assert.equal(later.wells.size, 2);
   assert.equal(later.wells.get(14).forward, 'CCCCCCCC');
@@ -1367,7 +1387,7 @@ test('a well with few reads of a sequence is tied to a well with many, as the pr
   rows.push([26, 'd26', 'G*01', 'TTTTACGTACGTACGTACGTACGTACGTCCCC', 300]);
   const fs = new FileSystem();
   const put = (name, text) => fs.put(name, new MemoryFile(new TextEncoder().encode(text)));
-  put('alleles.tsv', ['well\tcase\tallele_name\tsequence\tcount', ...rows.map((row) => row.join('\t'))].join('\n') + '\n');
+  put('alleles.tsv', ['well\tdonor\tallele_name\tsequence\tcount', ...rows.map((row) => row.join('\t'))].join('\n') + '\n');
   put('indices.tsv', sharedIndexPlate());
   const done = await run(fs, 'analyze', 'chimera', 'alleles.tsv', 'judged.tsv', '--indices', 'indices.tsv');
   assert.equal(done.code, 0, done.messages);
@@ -1739,7 +1759,7 @@ test('what is excluded at a step is a list of names, and the program sorts the r
 
   // The program does the sorting; the page reads what it said.
   const rows = [
-    'well\tcase\tgene\tallele_name\tnearest_allele\tdb_distance\tcount',
+    'well\tdonor\tgene\tallele_name\tnearest_allele\tdb_distance\tcount',
     '1\tD1\tIGHV1-2\tIGHV1-2*02\tIGHV1-2*02\t0\t20',
     '1\tD1\tIGHV1-2\tIGHV1-2*02_S0001\tIGHV1-2*02\t1\t9',
     '2\tD2\tIGHV1-2\tIGHV1-2*02\tIGHV1-2*02\t0\t14',
@@ -1770,13 +1790,13 @@ test('what is excluded at a step is a list of names, and the program sorts the r
   // How many rows went where is counted in the tables, not read out of a sentence of the program.
   assert.deepEqual([await rowsIn(blobOf(fs, excludedFile)), await rowsIn(blobOf(fs, includedFile))], [3, 2]);
   // A donor whose name begins with a minus is excluded as any other, and so is a table of such a name.
-  const minus = 'case\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\nD3\tIGHV3-30*18\n';
+  const minus = 'donor\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\nD3\tIGHV3-30*18\n';
   for (const name of ['minus.tsv', '-5.tsv']) {
     fs.put(name, new MemoryFile(new TextEncoder().encode(minus)));
     const sorted = await run(fs, ...commandFor(name, { donors: ['-5', 'D2'], alleles: [] }));
     assert.equal(sorted.code, 0, sorted.messages);
-    assert.equal(await text(tablesFor(name).includedFile), 'case\tallele_name\nD3\tIGHV3-30*18\n');
-    assert.equal(await text(tablesFor(name).excludedFile), 'case\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\n');
+    assert.equal(await text(tablesFor(name).includedFile), 'donor\tallele_name\nD3\tIGHV3-30*18\n');
+    assert.equal(await text(tablesFor(name).excludedFile), 'donor\tallele_name\n-5\tIGHV1-2*02\nD2\tIGHV1-2*02\n');
   }
   // Rows are counted as `readTable` reads them, without the first line; a table the program refuses has none to count.
   assert.equal(await rowsIn(new Blob(['a\tb\r\n1\t2\r\n3\t4'])), 2);
@@ -1787,12 +1807,12 @@ test('what is excluded at a step is a list of names, and the program sorts the r
   // A table without donors or without alleles has none to exclude.
   const pairs = await readTable(new Blob(['allele_a\tallele_b\tphi\nA*01\tB*01\t0.9\n']));
   assert.deepEqual(listOf(pairs), { donors: [], alleles: [] });
-  const genotypes = await readTable(new Blob(['case\tgene\tgenotype\nD1\tIGHV1-2\theterozygous\nD1\tIGHV3-9\thomozygous\n']));
+  const genotypes = await readTable(new Blob(['donor\tgene\tgenotype\nD1\tIGHV1-2\theterozygous\nD1\tIGHV3-9\thomozygous\n']));
   assert.deepEqual(listOf(genotypes), { donors: [{ name: 'D1', wells: [], rows: 2 }], alleles: [] });
   // The table of reads is not gone through: the plate has its donors, with their reads.
   const { model } = await plateFrom({
-    wells: await readTable(new Blob(['well\tcase\tforward_index\treverse_index\tcount\n1\tD1\tAA\tCC\t120\n3\tD3\tAG\tCG\t80\n'])),
-    sheet: { name: 'indices.tsv', blob: new Blob(['forward_index\treverse_index\tcase\nAA\tCC\tD1\nAC\tCA\tD2\nAG\tCG\tD3\n']) },
+    wells: await readTable(new Blob(['well\tdonor\tforward_index\treverse_index\tcount\n1\tD1\tAA\tCC\t120\n3\tD3\tAG\tCG\t80\n'])),
+    sheet: { name: 'indices.tsv', blob: new Blob(['forward_index\treverse_index\tdonor\nAA\tCC\tD1\nAC\tCA\tD2\nAG\tCG\tD3\n']) },
   });
   assert.deepEqual(donorsOfPlate(model), [{ name: 'D1', wells: [1], rows: 120 }, { name: 'D3', wells: [3], rows: 80 }]);
 });
@@ -2044,7 +2064,7 @@ test('the wells are coloured against the usual well, from the poor end to the go
 
 // The columns are those of version 0.13 and before, whose results still open.
 test('a donor that may hold reads of another well is marked, with the well they may come from', async () => {
-  const columns = ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
+  const columns = ['well', 'donor', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'plate_alleles_few_reads_limit', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'];
   const rows = [
     // E7 (well 55) carries the alleles; D7 (well 43) has some of its reads; A1 is on its own.
     [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, 2.5, 'false', '', '', '', ''],
@@ -2088,18 +2108,18 @@ test('a donor that may hold reads of another well is marked, with the well they 
 
   // A table without the columns (of another step, or written earlier) marks nothing.
   const plain = new PlateModel();
-  plain.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n1\talone\tIGHV1-2\tIGHV1-2*02\t200\t1\n'])));
+  plain.addAlleles('known', await readTable(new Blob(['well\tdonor\tgene\tallele_name\tcount\tratio\n1\talone\tIGHV1-2\tIGHV1-2*02\t200\t1\n'])));
   assert.equal(plain.wells.get(1).spill, undefined);
   assert.ok(!availableMetrics(plain).some((metric) => ['few', 'spill'].includes(metric.id)));
   // Read again without them, what was said before is gone.
-  model.addAlleles('known', await readTable(new Blob(['well\tcase\tgene\tallele_name\tcount\tratio\n43\tdee\tIGHV1-2\tIGHV1-2*02\t300\t1\n'])));
+  model.addAlleles('known', await readTable(new Blob(['well\tdonor\tgene\tallele_name\tcount\tratio\n43\tdee\tIGHV1-2\tIGHV1-2*02\t300\t1\n'])));
   assert.equal(model.wells.get(43).spill, undefined);
 
   // What the mark rests on, as the program writes it beside the result:
   // every allele with few reads, and the donors that carry it as a main allele.
   const marked = new PlateModel();
   marked.addAlleles('known', await readTable(new Blob([`${[columns, ...rows].map((row) => row.join('\t')).join('\n')}\n`])));
-  const restsColumns = ['case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
+  const restsColumns = ['donor', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'other_donor', 'other_count', 'other_reads_share', 'share_times', 'accounts', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found'];
   const restsRows = [
     ['dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 'east', 212, 0.5, 10, 'true', 'true', 2, 2],
     ['dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 'alone', 90, 0.1, 2, 'false', 'false', 5, 2],

@@ -20,7 +20,7 @@ pub const FEW: f64 = 0.5;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
     pub well: String,
-    pub case: String,
+    pub donor: String,
     pub gene: String,
     pub allele: String,
     pub count: i64,
@@ -55,11 +55,11 @@ impl Shows {
 
 /// How a well is named where donors are named: by its donor, and, for a
 /// donor that sits in more than one well, with the well.
-fn named(well: &str, case: &str, wells_of_donor: usize) -> String {
+fn named(well: &str, donor: &str, wells_of_donor: usize) -> String {
     if wells_of_donor > 1 {
-        format!("{case} (well {well})")
+        format!("{donor} (well {well})")
     } else {
-        case.to_string()
+        donor.to_string()
     }
 }
 
@@ -69,7 +69,7 @@ fn named(well: &str, case: &str, wells_of_donor: usize) -> String {
 /// explain another equally well.
 #[derive(Debug)]
 pub(super) struct Plate<'a> {
-    /// The wells, as case and well: in the order of the donors.
+    /// The wells, as donor and well: in the order of the donors.
     wells: Vec<(&'a str, &'a str)>,
     /// How every well is named ([`named`]).
     names: Vec<String>,
@@ -108,7 +108,7 @@ impl<'a> Plate<'a> {
     /// everything that stands beside it in the reads) is one allele, with
     /// the most reads it is given with.
     pub(super) fn of(seen: &'a [Seen]) -> Self {
-        let well_of = |row: &'a Seen| (row.case.as_str(), row.well.as_str());
+        let well_of = |row: &'a Seen| (row.donor.as_str(), row.well.as_str());
         let allele_of = |row: &'a Seen| (row.gene.as_str(), row.allele.as_str());
         let (wells, well_number) = numbered(seen.iter().map(well_of));
         let (alleles, allele_number) = numbered(seen.iter().map(allele_of));
@@ -130,12 +130,12 @@ impl<'a> Plate<'a> {
         }
 
         let mut wells_of_donor: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        for (well, (case, _)) in wells.iter().enumerate() {
-            wells_of_donor.entry(case).or_default().push(well);
+        for (well, (donor, _)) in wells.iter().enumerate() {
+            wells_of_donor.entry(donor).or_default().push(well);
         }
         let names = wells
             .iter()
-            .map(|(case, well)| named(well, case, wells_of_donor[case].len()))
+            .map(|(donor, well)| named(well, donor, wells_of_donor[donor].len()))
             .collect();
 
         let mut shows: Vec<Shows> = reads
@@ -185,10 +185,10 @@ impl<'a> Plate<'a> {
         self.alleles.len()
     }
 
-    /// A well, as well and case.
+    /// A well, as well and donor.
     pub(super) fn well(&self, well: usize) -> (&'a str, &'a str) {
-        let (case, well) = self.wells[well];
-        (well, case)
+        let (donor, well) = self.wells[well];
+        (well, donor)
     }
 
     /// A well as it is named where donors are named.
@@ -295,9 +295,9 @@ mod tests {
 
     #[test]
     fn a_donor_in_two_wells_has_its_own_alleles_in_both() {
-        let row = |well: &str, case: &str, allele: &str, count: i64| Seen {
+        let row = |well: &str, donor: &str, allele: &str, count: i64| Seen {
             well: well.to_string(),
-            case: case.to_string(),
+            donor: donor.to_string(),
             gene: "G".to_string(),
             allele: allele.to_string(),
             count,

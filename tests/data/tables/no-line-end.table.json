@@ -2,7 +2,7 @@
   "about": "The last row need not end with a line break.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "allele_name",
     "count"
   ],

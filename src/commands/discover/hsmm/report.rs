@@ -16,7 +16,7 @@ use crate::seq::{gene_of, Allele, Names};
 /// How the collapsed detections name donor, gene, sequence and its name.
 pub const COLUMNS: VariantColumns<'static> = VariantColumns {
     well: "well",
-    case: "case",
+    donor: "donor",
     gene: "gene",
     name: "allele_name",
     sequence: "sequence",
@@ -136,7 +136,7 @@ fn genes_in_wells(collapsed: &Frame, count: &[i64]) -> Result<Vec<usize>> {
     let apart = collapsed.ints("nearest_db_dist")?;
     let mut group = vec![0; count.len()];
     let mut groups = 0;
-    for rows in collapsed.group_by(&["well", "case"])?.iter() {
+    for rows in collapsed.group_by(&["well", "donor"])?.iter() {
         let mut most_first: Vec<usize> = rows.to_vec();
         most_first.sort_by_key(|&row| (Reverse(count[row]), sequence[row].as_str()));
         let mut of_gene: HashMap<&str, usize> = HashMap::new();
@@ -231,7 +231,7 @@ mod tests {
             let sequences = ["GGTACAACTGGA", "GGTACATCTGGA", "GGTACAACTGGT"];
             let mut frame = Frame::from_columns([
                 ("well", Column::from_strings(["1"; 3])),
-                ("case", Column::from_strings(["D1"; 3])),
+                ("donor", Column::from_strings(["D1"; 3])),
                 (
                     "sequence",
                     Column::from_strings(order.map(|row| sequences[row])),
@@ -285,7 +285,7 @@ mod tests {
         ];
         let frame = Frame::from_columns([
             ("well", Column::from_strings(["1"; 5])),
-            ("case", Column::from_strings(["D1"; 5])),
+            ("donor", Column::from_strings(["D1"; 5])),
             ("gene", Column::from_strings(["IGHD1-1"; 5])),
             ("sequence", Column::from_strings(rows.map(|row| row.0))),
             ("nearest_db_dist", Column::from_ints(rows.map(|row| row.2))),

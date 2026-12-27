@@ -11,11 +11,11 @@ use crate::frame::{Column, Frame};
 /// Reads of a portion with the same values in these columns are one
 /// group: the same part of a read, matched to the same sequence of the
 /// search database.
-pub(super) const GROUPED_BY: [&str; 4] = ["well", "case", "sseqid", "qseq"];
+pub(super) const GROUPED_BY: [&str; 4] = ["well", "donor", "sseqid", "qseq"];
 
 /// Groups with the same values in these columns are one row of the
 /// result: one sequence with its flanks in one donor.
-pub(super) const ONE_ROW: [&str; 3] = ["well", "case", "qseq"];
+pub(super) const ONE_ROW: [&str; 3] = ["well", "donor", "qseq"];
 
 /// Group the assigned reads of a portion by identical segment: one row
 /// per group with its number of reads (`full_count`), and for every
@@ -91,7 +91,10 @@ mod tests {
     fn a_part_matched_to_several_sequences_is_one_row() {
         let stacked = Frame::from_columns([
             ("well", Column::from_ints([1, 1, 1, 1, 2])),
-            ("case", Column::from_strings(["D1", "D1", "D1", "D1", "D2"])),
+            (
+                "donor",
+                Column::from_strings(["D1", "D1", "D1", "D1", "D2"]),
+            ),
             (
                 "sseqid",
                 Column::from_strings(["B*01.f1", "A*01.f1", "A*01.f1", "A*01.f2", "B*01.f1"]),
