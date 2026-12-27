@@ -128,7 +128,7 @@ The row number becomes the `well` (the first donor row is well 1). Give
 every well its own row even if two wells hold the same donor: results are
 kept per well and donor.
 
-Up to version 0.16.0 the third column was called `case`. A sheet with
+Up to version 0.17.0 the third column was called `case`. A sheet with
 that name is refused with what it is called now: write `donor` in its
 first line ([Names of earlier versions](columns.md#names-of-earlier-versions)).
 
@@ -204,7 +204,8 @@ How the indices are compared with a read:
   one, read from its other end (its reverse complement), the forward
   index of the other, and the other way round. A read of the one donor
   that lies the other way, as a library with fragments in both
-  directions has them, would then be a read of the other. Such a sheet
+  directions has them, would then be a read of the other. In every other
+  sheet such reads are turned round and given to their donor. Such a sheet
   is refused, and the message names the two rows; for reads with an
   array index before the forward index it serves, because turned round
   they do not start with the array index.

@@ -43,7 +43,7 @@ const SHEET_CAUSES = {
   'not-a-base': /is no base/,
   'half-a-pair': /index but no/,
   'no-donor': /has indices but no donor/,
-  'renamed-column': /The column 'case' is called 'donor' since immunediscover 0\.17\.0/,
+  'renamed-column': /The column 'case' is called 'donor' since immunediscover 0\.18\.0/,
   'blank-beside': /which differ only in blanks before or after the name/,
   'same-pair': /have the same pair of indices/,
   'not-told-apart': /cannot be told apart: a read that carries/,
@@ -275,7 +275,7 @@ test('the page keeps files under the names the folder of the server takes, as in
 });
 
 test('a table of an earlier version, with a column under its old name, is refused with the name it has now', async () => {
-  const said = "the column 'case' is called 'donor' since immunediscover 0.17.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file";
+  const said = "the column 'case' is called 'donor' since immunediscover 0.18.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file";
   await assert.rejects(readTable(new Blob(['well\tcase\tallele_name\n1\tD1\tA*01\n'])), (error) => error instanceof TableRefused && error.message === said);
   await assert.rejects(rowsIn(new Blob(['well\tother_case\n1\tD1\n'])), (error) => error instanceof TableRefused && /'other_case' is called 'other_donor'/.test(error.message));
   // Beside the new name, the old one is a column like any other.

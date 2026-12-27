@@ -324,11 +324,11 @@ immunediscover search genome novel.tsv.gz located.tsv grch38
 
 ## Names of earlier versions
 
-Up to 0.16.0 the tables called the donor `case` in some columns and
-`donor` in others. Since 0.17.0 it is `donor` everywhere, in the tables
+Up to 0.17.0 the tables called the donor `case` in some columns and
+`donor` in others. Since 0.18.0 it is `donor` everywhere, in the tables
 the program writes and in those it reads, the index sheet included:
 
-| Up to 0.16.0 | Since 0.17.0 |
+| Up to 0.17.0 | Since 0.18.0 |
 |---|---|
 | `case` | `donor` |
 | `case_count` | `donor_count` |
@@ -344,7 +344,7 @@ the program writes and in those it reads, the index sheet included:
 
 The options named after them, and one other, were renamed with them:
 
-| Up to 0.16.0 | Since 0.17.0 |
+| Up to 0.17.0 | Since 0.18.0 |
 |---|---|
 | `--case-column` | `--donor-column` |
 | `--case-pattern` | `--donor-pattern` |

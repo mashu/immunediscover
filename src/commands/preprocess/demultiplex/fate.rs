@@ -9,6 +9,7 @@ use crate::commands::preprocess::wells::{well_of, Well};
 use crate::error::{Error, Result};
 use crate::io::fastq::FastqRecord;
 use crate::pairs::expected::{annotation_of, expected_errors};
+use crate::seq::dna::other_strand;
 
 /// The expected number of errors of a read: from its qualities, or, for
 /// a read without qualities, from `ee=` in its name (as `preprocess
@@ -21,6 +22,19 @@ fn expected_errors_of(record: &FastqRecord, number: usize, path: &Path) -> Resul
     }
     check_qualities(record, number, path)?;
     Ok(Some(expected_errors(record.quality.as_bytes())))
+}
+
+/// The same read from its other end: the other strand of its bases, each
+/// with its quality, under the same name.
+fn turned_round(record: &FastqRecord) -> FastqRecord {
+    let other = record.sequence.chars().rev().map(|letter| {
+        u8::try_from(letter).map_or(letter, |letter| char::from(other_strand(letter)))
+    });
+    FastqRecord {
+        description: record.description.clone(),
+        sequence: other.collect(),
+        quality: record.quality.chars().rev().collect(),
+    }
 }
 
 /// What decides what becomes of a read: the wells of the sheet and the
@@ -53,6 +67,32 @@ pub(super) enum Fate<'a> {
 }
 
 impl<'a> Rule<'a> {
+    /// What becomes of `record` in either direction ([`Rule::fate_of`]),
+    /// and the read turned round if that is how it carries its indices.
+    ///
+    /// The two strands of a fragment are one molecule, and which of them
+    /// is read is chance where the library holds fragments in both
+    /// directions. A read that carries no pair of indices as it lies is
+    /// therefore looked at from its other end. It belongs to one well at
+    /// most: a sheet in which a read turned round could be one of another
+    /// well is refused when it is read.
+    pub(super) fn fate_either_way(
+        &self,
+        record: &FastqRecord,
+        number: usize,
+        path: &Path,
+        array_index: Option<&Index>,
+    ) -> Result<(Fate<'a>, Option<FastqRecord>)> {
+        let as_it_lies = self.fate_of(record, number, path, array_index)?;
+        if as_it_lies != Fate::NoIndices {
+            return Ok((as_it_lies, None));
+        }
+        let turned = turned_round(record);
+        let fate = self.fate_of(&turned, number, path, array_index)?;
+        let turned = (fate != Fate::NoIndices).then_some(turned);
+        Ok((fate, turned))
+    }
+
     /// What becomes of `record`, read `number` of the file `path`, whose
     /// reads carry `array_index` before the forward index of their well
     /// (or none).
@@ -184,5 +224,39 @@ mod tests {
                 .contains("read 7: the quality line holds a character that stands for no quality"),
             "{refused}"
         );
+    }
+
+    #[test]
+    fn a_read_that_lies_the_other_way_is_turned_round_with_its_qualities() {
+        let wells = [
+            well(1, "AACG", "GGTA", "D1", true),
+            well(2, "CCAA", "TTCG", "D2", false),
+        ];
+        let rule = Rule {
+            wells: &wells,
+            min_length: 10,
+            max_expected_errors: None,
+        };
+        let either =
+            |read: &FastqRecord| rule.fate_either_way(read, 1, Path::new("reads.fastq"), None);
+        // As it lies: nothing is turned.
+        let lies = record("r1;x", "AACGTTTCNGGTA", "ABCDEFGHIJKLM");
+        let (fate, turned) = either(&lies).unwrap();
+        assert!(matches!(fate, Fate::Given { well, .. } if well.donor == "D1"));
+        assert_eq!(turned, None);
+        // The same read from its other end is the same read again.
+        let other = record("r1;x", "TACCNGAAACGTT", "MLKJIHGFEDCBA");
+        let (fate, turned) = either(&other).unwrap();
+        assert!(matches!(fate, Fate::Given { well, .. } if well.donor == "D1"));
+        assert_eq!(turned, Some(lies));
+        // The limits hold for it as for any other.
+        let short = record("r2", "TACCCGTT", "IIIIIIII");
+        assert_eq!(either(&short).unwrap().0, Fate::TooShort);
+        let of_other = record("r3", "CGAATTTTTTTTTTGG", &"I".repeat(16));
+        assert_eq!(either(&of_other).unwrap().0, Fate::DonorLeftOut);
+        // Without indices either way it is no read of a well, and is
+        // handed back as it is.
+        let stray = record("r4", "ACGTACGTACGT", "");
+        assert_eq!(either(&stray).unwrap(), (Fate::NoIndices, None));
     }
 }

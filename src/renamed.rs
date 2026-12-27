@@ -1,8 +1,8 @@
 //! Names that were others in earlier versions: the columns and the
-//! options that 0.17.0 renamed, and what is said where an old name is met.
+//! options that 0.18.0 renamed, and what is said where an old name is met.
 //!
-//! Up to 0.16.0 the tables called the donor `case` in some columns and
-//! `donor` in others; since 0.17.0 it is `donor` everywhere. A table of
+//! Up to 0.17.0 the tables called the donor `case` in some columns and
+//! `donor` in others; since 0.18.0 it is `donor` everywhere. A table of
 //! an earlier version is not read as if it had the new names, and an old
 //! option is not taken for the new one: where a column is needed under
 //! its new name and the table has it under the old one, or where an old
@@ -14,9 +14,9 @@
 //! same lists.
 
 /// The version that renamed them.
-pub const SINCE: &str = "0.17.0";
+pub const SINCE: &str = "0.18.0";
 
-/// Columns of the tables, by their name up to 0.16.0 and their name now.
+/// Columns of the tables, by their name up to 0.17.0 and their name now.
 pub const COLUMNS: [(&str, &str); 11] = [
     ("case", "donor"),
     ("case_count", "donor_count"),
@@ -46,7 +46,7 @@ pub const COLUMNS: [(&str, &str); 11] = [
     ("other_case", "other_donor"),
 ];
 
-/// Options, by their name up to 0.16.0 and their name now.
+/// Options, by their name up to 0.17.0 and their name now.
 pub const OPTIONS: [(&str, &str); 5] = [
     ("--case-column", "--donor-column"),
     ("--case-pattern", "--donor-pattern"),
@@ -87,7 +87,7 @@ mod tests {
         let note = column_note("donor", &["well", "case", "name"]).unwrap();
         assert_eq!(
             note,
-            "The column 'case' is called 'donor' since immunediscover 0.17.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file"
+            "The column 'case' is called 'donor' since immunediscover 0.18.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file"
         );
         assert!(column_note("other_donor", &["other_case"]).is_some());
         // A table without the old name lacks the column, and that is all.
@@ -100,11 +100,11 @@ mod tests {
     fn an_old_option_is_named_with_the_new_one() {
         assert_eq!(
             option_note("--case-column").as_deref(),
-            Some("'--case-column' is called '--donor-column' since immunediscover 0.17.0")
+            Some("'--case-column' is called '--donor-column' since immunediscover 0.18.0")
         );
         assert_eq!(
             option_note("--min-cases=2").as_deref(),
-            Some("'--min-cases' is called '--min-donors' since immunediscover 0.17.0")
+            Some("'--min-cases' is called '--min-donors' since immunediscover 0.18.0")
         );
         assert_eq!(option_note("--donor-column"), None);
         assert_eq!(option_note("--case"), None);

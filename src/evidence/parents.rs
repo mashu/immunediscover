@@ -200,6 +200,23 @@ mod tests {
         assert_eq!(distance(&long, &long[..15]), 9);
     }
 
+    /// An error of a sequence has fewer reads than it. Two alleles with the
+    /// same number of reads are not each other's error, in whatever order.
+    #[test]
+    fn a_sequence_with_as_many_reads_is_no_source() {
+        for reads in [[30, 30], [31, 30]] {
+            let mut observations: Vec<Observation> = ["ACGTACGT", "ACGTACGA"]
+                .iter()
+                .zip(reads)
+                .map(|(sequence, reads)| observation(1, "G1", sequence, reads))
+                .collect();
+            assign(&mut observations);
+            let of_the_second = (reads[0] > reads[1]).then_some((0, 1));
+            assert_eq!(observations[0].evidence.parent, None);
+            assert_eq!(observations[1].evidence.parent, of_the_second);
+        }
+    }
+
     #[test]
     fn the_join_says_which_bases_fit_which_of_the_two() {
         // Head and tail differ at bases 2 and 7. The sequence has the

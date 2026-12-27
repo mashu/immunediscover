@@ -67,7 +67,7 @@ enum Holds {
     /// took the lock has not written it yet, or was stopped before it
     /// did.
     Nothing,
-    /// Only a number: the lock of a version before 0.17.0, or a file of
+    /// Only a number: the lock of a version before 0.18.0, or a file of
     /// the user's.
     Number(u32),
     /// Something that no lock holds.
@@ -315,7 +315,7 @@ mod tests {
 
     /// A file of the user's under the name of a lock is left as it is,
     /// also when it holds nothing but the number of a process that is
-    /// gone, as the locks of versions before 0.17.0 did.
+    /// gone, as the locks of versions before 0.18.0 did.
     #[test]
     fn a_file_that_does_not_say_that_it_is_a_lock_is_no_lock() {
         let dir = tempfile::tempdir().unwrap();

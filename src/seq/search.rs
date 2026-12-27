@@ -10,7 +10,9 @@
 //! occurrences are one place of the text ([`PatternSet::places`]): the
 //! occurrence that lies inside no other, and those that lie inside it.
 //! Which pattern the text shows at its places is answered by
-//! [`PatternSet::outermost_occurrences`]: the longest.
+//! [`PatternSet::outermost_occurrences`]: the longest. Whoever knows more
+//! of the text than its letters says which it is of the patterns of a
+//! place ([`PatternSet::occurrences_shown`]).
 
 use aho_corasick::{AhoCorasick, MatchKind};
 
@@ -94,6 +96,9 @@ pub struct Outermost {
     /// text, neither inside the other, of which the first is what the
     /// text shows there. Every pair once, in the order of the patterns.
     pub overlapped: Vec<(usize, usize)>,
+    /// The patterns that lie in the text, but only at places that show
+    /// nothing, in the order of the patterns.
+    pub not_shown: Vec<usize>,
 }
 
 /// A fixed set of non-empty patterns searched simultaneously.
@@ -197,19 +202,42 @@ impl PatternSet {
     /// same text holds it at a place of its own. Patterns with the same
     /// letters occur at the same places and are all reported.
     pub fn outermost_occurrences(&self, text: &[u8]) -> Outermost {
-        // Of every place the occurrence that holds the others, and the
-        // patterns with the same letters, which lie on the same bytes.
-        let mut found: Vec<Occurrence> = self
-            .places(text)
-            .iter()
-            .flat_map(|place| {
-                let outer = place.first().map(Occurrence::span);
-                place
-                    .iter()
-                    .copied()
-                    .take_while(move |occurrence| Some(occurrence.span()) == outer)
-            })
-            .collect();
+        self.occurrences_shown(text, |_| Some(0))
+    }
+
+    /// As [`PatternSet::outermost_occurrences`], with `choose` to say
+    /// which occurrence of a place is the one the text shows: it is given
+    /// the occurrences of the place, the one that holds the others first,
+    /// and hands back the number of one of them, or `None` where the place
+    /// shows nothing.
+    pub fn occurrences_shown(
+        &self,
+        text: &[u8],
+        choose: impl Fn(&[Occurrence]) -> Option<usize>,
+    ) -> Outermost {
+        // Of every place the occurrence that is shown, and the patterns
+        // with the same letters, which lie on the same bytes.
+        let mut found: Vec<Occurrence> = Vec::new();
+        let mut not_shown: Vec<usize> = Vec::new();
+        for place in self.places(text).iter() {
+            let shown = choose(place).and_then(|number| place.get(number));
+            match shown.map(Occurrence::span) {
+                Some(span) => {
+                    let same = place.iter().filter(|occurrence| occurrence.span() == span);
+                    found.extend(same.copied());
+                }
+                None => not_shown.extend(place.iter().map(|occurrence| occurrence.pattern)),
+            }
+        }
+        // They come in the order of their places, which is not that of
+        // where they begin when one inside another was chosen.
+        found.sort_unstable_by_key(|occurrence| {
+            (
+                occurrence.start,
+                std::cmp::Reverse(occurrence.end),
+                occurrence.pattern,
+            )
+        });
         let mut overlapped: Vec<(usize, usize)> = Vec::new();
         // Of stretches that overlap, the longest; of equally long ones
         // the first. The longest are settled first, so that a stretch
@@ -250,9 +278,17 @@ impl PatternSet {
         // The leftmost of every pattern, in the order of the patterns.
         found.sort_unstable_by_key(|occurrence| (occurrence.pattern, occurrence.start));
         found.dedup_by_key(|occurrence| occurrence.pattern);
+        not_shown.sort_unstable();
+        not_shown.dedup();
+        not_shown.retain(|pattern| {
+            found
+                .binary_search_by_key(pattern, |occurrence| occurrence.pattern)
+                .is_err()
+        });
         Outermost {
             occurrences: found,
             overlapped,
+            not_shown,
         }
     }
 }

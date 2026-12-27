@@ -72,7 +72,7 @@ const SHEET_CAUSES: &[(&str, &str)] = &[
     ("no-donor", "has indices but no donor"),
     (
         "renamed-column",
-        "The column 'case' is called 'donor' since immunediscover 0.17.0",
+        "The column 'case' is called 'donor' since immunediscover 0.18.0",
     ),
     (
         "blank-beside",

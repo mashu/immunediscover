@@ -212,13 +212,6 @@ pub(super) fn say_what_the_filters_leave(
     kept: [usize; 3],
     settings: &AssignSettings,
 ) {
-    let matches = |number: usize| {
-        format!(
-            "{} {}",
-            with_thousands(number),
-            if number == 1 { "match" } else { "matches" }
-        )
-    };
     info!(
         "Matches with at least {} bases between the allele and each end of the read (--min-edge): {} of {}",
         settings.min_edge,
@@ -234,32 +227,51 @@ pub(super) fn say_what_the_filters_leave(
         "Matches that chance alone could not give: {}",
         with_thousands(kept[2])
     );
+    if let Some(none_left) = which_filter_leaves_none(places, kept, settings) {
+        warn!("{none_left}");
+    }
+}
+
+/// `1 match`, `1,200 matches`.
+fn matches(number: usize) -> String {
+    let what = if number == 1 { "match" } else { "matches" };
+    format!("{} {what}", with_thousands(number))
+}
+
+/// Which of the filters on single matches leaves none of those it was
+/// given, and what to do; `None` where matches are left, or where there
+/// was none to begin with.
+fn which_filter_leaves_none(
+    places: usize,
+    kept: [usize; 3],
+    settings: &AssignSettings,
+) -> Option<String> {
     let edge = settings.min_edge;
-    let none_left = if places > 0 && kept[0] == 0 {
-        format!(
+    if places > 0 && kept[0] == 0 {
+        Some(format!(
             "--min-edge {edge} leaves none of the {}: no read has {edge} bases beyond both ends of the allele it holds. A read that was cut to the gene ends where the allele ends, and has none; for such reads run with --min-edge 0",
             matches(places)
-        )
+        ))
     } else if kept[0] > 0 && kept[1] == 0 {
-        format!(
+        Some(format!(
             "--min-coverage {} leaves none of the {}: every match covers less of its allele and flanks. Lower --min-coverage, or check that the reads hold the genes of the database",
             crate::frame::format_float(settings.min_coverage),
             matches(kept[0])
-        )
+        ))
     } else if kept[1] > 0 && kept[2] == 0 {
-        format!(
+        Some(format!(
             "Every one of the {} is one that chance alone could give: too few bases of an allele and its flanks, or too many differences in them. Check that the reads hold the genes of the database",
             matches(kept[1])
-        )
+        ))
     } else {
-        return;
-    };
-    warn!("{none_left}");
+        None
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::discover::alleles::assign::Aligner;
 
     #[test]
     fn the_line_on_the_result_fits_one_as_well_as_many() {
@@ -275,6 +287,40 @@ mod tests {
             what_was_found(90, 48, 9, 2290),
             "Reported in 90 donors: 48 known alleles and 9 sequences that are not in the database (2,290 rows)"
         );
+    }
+
+    /// The filter that leaves nothing is named, and none on a run that works.
+    #[test]
+    fn only_a_filter_that_leaves_nothing_is_warned_of() {
+        let settings = AssignSettings {
+            aligner: Aligner::Builtin { min_identity: 0.7 },
+            min_edge: 10,
+            flanks: Default::default(),
+            min_coverage: 0.25,
+            write_unfiltered: false,
+            ignore_cache: false,
+        };
+        let said = |places, kept| which_filter_leaves_none(places, kept, &settings);
+        for (places, kept) in [(5000, [4000, 3000, 2000]), (1, [1, 1, 1]), (0, [0, 0, 0])] {
+            assert_eq!(said(places, kept), None, "{places} {kept:?}");
+        }
+        for (kept, start) in [
+            (
+                [0, 0, 0],
+                "--min-edge 10 leaves none of the 5,000 matches: ",
+            ),
+            (
+                [1, 0, 0],
+                "--min-coverage 0.25 leaves none of the 1 match: ",
+            ),
+            (
+                [9, 2, 0],
+                "Every one of the 2 matches is one that chance alone could give: ",
+            ),
+        ] {
+            let said = said(5000, kept).unwrap();
+            assert!(said.starts_with(start), "{said}");
+        }
     }
 
     #[test]

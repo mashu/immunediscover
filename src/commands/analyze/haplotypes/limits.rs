@@ -26,6 +26,13 @@ const WITHOUT: f64 = 0.4;
 /// Two alleles of one gene are in the same donors more often than
 /// chance brings about when the q-value is at most this.
 const BY_CHANCE: f64 = 0.05;
+/// The same for a warning that the genotypes of the gene are wrong. Of
+/// twenty plates without such a gene, one has a pair below the limit
+/// above; of a thousand, one has a pair below this. On made-up plates that
+/// lacked genes in the database (`scripts/check-genomic.py --unlisted 2`)
+/// the q-values were 0.0002 and less, on eleven without such genes 0.04
+/// and more.
+const HARDLY_BY_CHANCE: f64 = 0.001;
 
 /// A number of chromosomes as the tables show it: to one decimal.
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -118,6 +125,11 @@ impl Probability {
 /// full, and compared as it is.
 pub fn more_than_chance(q_value: f64) -> bool {
     q_value <= BY_CHANCE
+}
+
+/// Whether they are so much more often that a warning is due.
+pub fn far_more_than_chance(q_value: f64) -> bool {
+    q_value <= HARDLY_BY_CHANCE
 }
 
 /// How well the donors support a haplotype, or two alleles on one

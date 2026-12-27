@@ -378,7 +378,7 @@ mod tests {
 
     fn refused(references: &[&str]) -> String {
         let db = db();
-        let searched = Searched::of(&db).unwrap();
+        let searched = Searched::of(&db, crate::seq::GeneType::J).unwrap();
         let references: Vec<String> = references.iter().map(|name| name.to_string()).collect();
         check(&references, &db, &searched, Path::new("j.fasta"))
             .unwrap_err()
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn a_reference_that_the_database_does_not_hold_is_refused() {
         let db = db();
-        let searched = Searched::of(&db).unwrap();
+        let searched = Searched::of(&db, crate::seq::GeneType::J).unwrap();
         let fine: Vec<String> = ["IGHJ4", "IGHJ6*01"]
             .iter()
             .map(|n| n.to_string())
@@ -437,7 +437,7 @@ mod tests {
         );
         // The gene IGHJ6 has an allele of its own to count.
         let db = db();
-        let searched = Searched::of(&db).unwrap();
+        let searched = Searched::of(&db, crate::seq::GeneType::J).unwrap();
         check(&["IGHJ6".to_string()], &db, &searched, Path::new("j.fasta")).unwrap();
     }
 

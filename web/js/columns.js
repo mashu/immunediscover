@@ -83,7 +83,7 @@ export const COLUMN_MEANING = {
 // The columns and options that were renamed in RENAMED_IN, by their name
 // before and after (the section "Names of earlier versions"). The program
 // has the same lists (src/renamed.rs); a test holds them together.
-export const RENAMED_IN = "0.17.0";
+export const RENAMED_IN = "0.18.0";
 
 export const RENAMED_COLUMNS = [
   ["case", "donor"],

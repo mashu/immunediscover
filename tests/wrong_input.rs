@@ -1287,7 +1287,7 @@ fn a_missing_blast_is_reported_at_the_start_with_the_way_out() {
     );
 }
 
-/// Tables and command lines of version 0.16.0 or before: a column or an
+/// Tables and command lines of version 0.17.0 or before: a column or an
 /// option under its old name is refused with the name it has now, and
 /// with how to go on. Nothing is read as if it had the new name.
 #[test]
@@ -1312,7 +1312,7 @@ fn names_of_an_earlier_version_are_refused_with_the_names_of_now() {
         "R1.fastq",
         "@r1\nACGTACGTACGTACGTACGT\n+\nIIIIIIIIIIIIIIIIIIII\n",
     );
-    let note = "The column 'case' is called 'donor' since immunediscover 0.17.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file";
+    let note = "The column 'case' is called 'donor' since immunediscover 0.18.0, and the table is of an earlier version. Make it again with this version, or rename the column in the first line of the file";
     for arguments in [
         &["search", "exact", "reads.tsv", "db.fasta", "out.tsv"][..],
         &["search", "nearest", "reads.tsv", "db.fasta", "out.tsv"],
@@ -1393,7 +1393,7 @@ fn names_of_an_earlier_version_are_refused_with_the_names_of_now() {
         assert_says(
             &said,
             &[&format!(
-                "tip: '{old}' is called '{new}' since immunediscover 0.17.0"
+                "tip: '{old}' is called '{new}' since immunediscover 0.18.0"
             )],
         );
     }

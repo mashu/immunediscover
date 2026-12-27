@@ -25,6 +25,7 @@ R1 + R2 of a plate ──merge-pairs──▶ one read per fragment ──demult
 | [Commands](commands.md) | you need an option or the meaning of an output column |
 | [`discover alleles` in depth](discover-alleles.md) | you are looking for new alleles and need to choose thresholds |
 | [Evidence](evidence.md) | you have a list of candidates and must decide which to believe |
+| [DNA from cell lines](cell-lines.md) | your DNA is that of B cell lines, such as those of the 1000 Genomes Project, and not of blood or saliva |
 | [For developers](developers.md) | you want to change the code, or to know how it is built and tested |
 
 ## The commands at a glance

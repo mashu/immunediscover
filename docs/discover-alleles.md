@@ -477,6 +477,56 @@ gene type. Any option you give yourself takes precedence. Show them with
 | `--min-flank-identity` | 0.75 | 0.62 | 0.5 | 0.75 |
 | `--min-relative-length` | 0.6 | 0.5 | 0.6 | 0.6 |
 
+**Where the numbers come from.** They were chosen by trying, and not
+derived. Those of `-g V` were set to find the alleles known to be in one
+cohort, with the V genes of the human heavy chain; those of D and J on
+the same cohort. They were then tried, unchanged, on made-up plates of the
+genes of all seven human loci in their real surroundings
+(`scripts/check-genomic.py`), and lost no allele there with 20 reads or
+more. `--min-length 283` is the one that depends most on the gene: it
+counts the bases beside the gene as well, up to `--flank-before` and
+`--flank-after`. The V genes of the T cell receptor alpha chain are
+263 to 290 bases long, and of a gene of 263 bases nothing is reported
+when reads show fewer than 20 bases beside it, both sides together and
+indices included. Set it lower for V genes shorter than that, as other
+species can have them.
+
+**How much hangs on them.** Each number was moved well away from its
+preset, on made-up plates of 48 donors with 1,500 reads each, for V genes
+(IGHV, IGKV, TRAV, TRGV), D genes (IGHD, TRBD, TRDD) and J genes (IGHJ,
+TRBJ, TRAJ). Held against what the donors have were the alleles in the
+tables, known and new, and the genotypes:
+
+| Option | Tried | What changed |
+|---|---|---|
+| `--min-ratio` | V 0.01 to 0.15; D and J 0.05 and 0.35 | Nothing for V. At 0.35, 2 of 29 new IGHJ alleles and 2 of 19 new TRDD alleles were lost |
+| `--min-length` | V 230 and 295 | Nothing |
+| `--min-flank-identity` | 0.4 and 0.75 | Nothing |
+| `--min-relative-length` | 0.3 and 0.8 | Nothing |
+| `--max-distance` | V 7 and 28; D 4 and 20; J 5 and 20 | Nothing |
+| `--min-count` | V and D 3 and 10 | At 10, a few genotypes more were undecided |
+
+So on a plate that worked, no preset stands on an edge. On one that did not
+(24 donors, 40 molecules of a gene to begin with, twice the copying errors,
+one read in 20 a chimera, alleles copied very unequally) `--min-ratio` of
+the V genes decides how many errors get into the table. No new allele with
+20 reads or more was lost at any of these values:
+
+| `--min-ratio` | 0.01 | 0.035 (`-g V`) | 0.05 | 0.1 | 0.2 |
+|---|---|---|---|---|---|
+| False rows in the table: IGHV, two plates | 22, 6 | 4, 1 | 1, 1 | 0, 0 | 0, 0 |
+| False rows in the table: TRAV, two plates | 29, 19 | 5, 2 | 2, 1 | 0, 1 | 0, 0 |
+| False sequences that two donors have (`table to-fasta --min-donors 2`), all four plates | 8 of 56 | 1 of 49 | 0 of 48 | 0 of 48 | 0 of 48 |
+
+The column `evidence` was below 1 in all 12 false rows of the preset, and in
+10 of the 281 rows of true new alleles.
+
+The preset is lower than these plates call for. It was set to find alleles
+known to be in real donors, and a made-up plate is no proof against that:
+primers that hardly fit an allele can make it fainter than it is on any of
+these. Where chimeras or copying errors are many, give `--min-ratio 0.1`,
+and look at the evidence columns either way.
+
 D genes are short, so they need longer surroundings. These values apply
 with the built-in aligner and with BLAST alike.
 

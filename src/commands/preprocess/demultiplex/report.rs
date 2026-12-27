@@ -68,6 +68,31 @@ pub(super) fn report_empty_wells(of_wells: &BTreeMap<usize, OfWell>) {
     );
 }
 
+/// More than this share of the reads given to a donor lay the other way:
+/// the run was read so, and not a library with fragments in both
+/// directions. Chosen: of such a library about half do.
+const NEARLY_ALL: f64 = 0.9;
+
+/// Say how many of the reads given to a donor lay the other way.
+fn report_turned(counts: &Counts) {
+    if counts.turned == 0 {
+        return;
+    }
+    let share = counts.turned as f64 / counts.assigned as f64;
+    let turned = format!(
+        "{} of these ({:.1} %) carry their indices when read from their other end; they were turned round, so that all reads of the table lie one way",
+        with_thousands(counts.turned),
+        100.0 * share
+    );
+    if share > NEARLY_ALL {
+        warn!(
+            "{turned}. Nearly all reads of the run lay the other way: the two files may have been given to `preprocess merge-pairs` in the wrong order (the first reads, R1, come first), which does no harm, or the index sheet describes the reads from their other end. In that case no later step finds an allele: give the sheet with the reverse complement of each reverse index as the forward index, and that of each forward index as the reverse index"
+        );
+    } else {
+        info!("  - {turned}");
+    }
+}
+
 /// Say what became of the reads: how many were given to a donor, and how
 /// many were not, by reason. `unassigned` is the file the reads without
 /// a pair of indices were written to, if they were.
@@ -85,6 +110,7 @@ pub(super) fn report_counts(
         with_thousands(counts.assigned),
         percent(counts.assigned, counts.reads)
     );
+    report_turned(counts);
     if counts.too_short > 0 {
         info!(
             "  - {} ({:.1} %) carry a pair of indices but are shorter than {} bases (--min-length) and are left out",
@@ -136,27 +162,9 @@ pub(super) fn report_counts(
         with_thousands(counts.unassigned),
         percent(counts.unassigned, counts.reads)
     );
-    // Worth a warning when it is more than a few stray reads.
-    let turned = percent(counts.other_direction, counts.direction_sample);
-    if counts.other_direction >= 20 && turned >= 20.0 {
-        // What the first unassigned reads show is taken for all of them.
-        let turned_reads = counts.unassigned as f64 * turned / 100.0;
-        let explanation = if (of_donors as f64) < turned_reads / 10.0 {
-            "Nearly all reads of the run lie this way: the two files may have been given to `preprocess merge-pairs` in the wrong order (the first reads, R1, come first), or the index sheet describes the reads from their other end".to_string()
-        } else {
-            format!(
-                "The library holds fragments in both directions; about {:.0} % of the reads of the run lie the other way and are not used",
-                100.0 * turned_reads / counts.reads as f64
-            )
-        };
+    if 2 * counts.unassigned > counts.reads {
         warn!(
-            "Of the first {} reads without a pair of indices, {} ({turned:.0} %) carry one when read in the other direction. {explanation}",
-            with_thousands(counts.direction_sample),
-            with_thousands(counts.other_direction)
-        );
-    } else if 2 * counts.unassigned > counts.reads {
-        warn!(
-            "More than half of the reads carry no pair of indices of the sheet. Check the index sequences: the forward index as it stands at the start of a read, the reverse index as it stands at its end"
+            "More than half of the reads carry no pair of indices of the sheet, in either direction. Check the index sequences: the forward index as it stands at the start of a read, the reverse index as it stands at its end"
         );
     }
 }

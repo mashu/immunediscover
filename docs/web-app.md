@@ -1198,12 +1198,12 @@ started again finds that the server has another build, and says so.
 When the server cannot be asked (no network, or no answer within three
 seconds), the step starts as before: the question never holds up work.
 
-An analysis kept by version 0.16.0 or before opens as it was, but the
+An analysis kept by version 0.17.0 or before opens as it was, but the
 tables its steps wrote name the donor `case`, where the tables of now
 have `donor` ([Names of earlier versions](columns.md#names-of-earlier-versions)).
 The page does not read such a table as if it had the new names: the
 plate and the summary of the step say that the column is called
-otherwise since 0.17.0. Run the step again, and the tables are of this
+otherwise since 0.18.0. Run the step again, and the tables are of this
 version. What was entered in the form of a renamed option is kept under
 its new name.
 
@@ -1216,7 +1216,7 @@ immunediscover serve
 ```
 
 ```
-immunediscover 0.17.0 is open at http://localhost:8765/
+immunediscover 0.18.0 is open at http://localhost:8765/
 Press Ctrl+C to stop.
 ```
 

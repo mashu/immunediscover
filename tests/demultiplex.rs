@@ -102,24 +102,49 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     );
     assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
 
-    // Two reads of one name in one file.
+    // Two reads of one name in one file, the first or the second read of
+    // it, and one that lies the other way.
+    let turned = reverse_complement(&of_d3(INSERT));
+    for (repeated, first) in [("r1", 1), ("r2", 2), ("r3", 3)] {
+        write(
+            at,
+            "twice.fastq",
+            fastq(&[
+                ("r1", of_d1(INSERT)),
+                ("r2", of_d3(INSERT)),
+                ("r3", turned.clone()),
+                (repeated, of_d3(INSERT)),
+            ]),
+        );
+        let arguments = demultiplex("twice.fastq", &[]);
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let said = refused_with(1, at, &arguments);
+        assert!(
+            said.contains(&format!(
+                "twice.fastq: read 4 has the name {repeated}, and so has read {first} of this file."
+            )),
+            "{said}"
+        );
+        assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
+    }
+    // And one that a read of the second of three files has.
+    let last = fastq(&[("own", of_d1(INSERT)), ("read4", of_d1(INSERT))]);
+    write(at, "library3.fastq", last);
     write(
         at,
-        "twice.fastq",
-        fastq(&[
-            ("r1", of_d1(INSERT)),
-            ("r2", of_d3(INSERT)),
-            ("r1", of_d3(INSERT)),
-        ]),
+        "library2.fastq",
+        fastq(&[("other", of_d1(INSERT)), ("read4", of_d3(INSERT))]),
     );
-    let arguments = demultiplex("twice.fastq", &[]);
+    let more = ["--more-reads", "library2.fastq", "library3.fastq"];
+    let arguments = demultiplex("library1.fastq", &more);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let said = refused_with(1, at, &arguments);
     assert!(
-        said.contains("twice.fastq: read 3 has the name r1, and so has read 1 of this file."),
+        said.contains(
+            "library3.fastq: read 2 has the name read4, and so has read 2 of library2.fastq."
+        ),
         "{said}"
     );
-    assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
 
     // The second library under names of its own. Its read3 and read4
     // share their names with reads of the first library that are not in
@@ -1339,4 +1364,39 @@ fn a_file_of_reads_given_twice_is_refused() {
         "{said}"
     );
     assert!(!at.join("both.tsv.gz").exists());
+}
+
+/// A warning that something is wrong with the sheet or the order of the
+/// files is given from a share of the reads on: more than half without
+/// indices, and more than nine in ten that lie the other way.
+#[test]
+fn the_warnings_about_the_reads_begin_where_they_are_said_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "indices.tsv", format!("{SHEET}{TWO_WELLS}"));
+    // So many reads of a donor, so many that lie the other way, and so many
+    // without indices.
+    let said = |straight: usize, turned: usize, without: usize| {
+        let straight = std::iter::repeat_n(of_d1(INSERT), straight);
+        let turned = std::iter::repeat_n(reverse_complement(&of_d3(INSERT)), turned);
+        let without = std::iter::repeat_n(INSERT.to_string(), without);
+        let names: Vec<String> = (0..).map(|n| format!("r{n}")).take(100).collect();
+        let reads: Vec<(&str, String)> = (names.iter().map(String::as_str))
+            .zip(straight.chain(turned).chain(without))
+            .collect();
+        write(at, "reads.fastq", fastq(&reads));
+        let command = ["preprocess", "demultiplex", "reads.fastq", "indices.tsv"];
+        quiet(at, &[&command[..], &["demux.tsv", "-l", "30"]].concat())
+    };
+    let no_indices = "More than half of the reads carry no pair of indices";
+    assert!(!said(5, 0, 5).contains(no_indices));
+    assert!(said(4, 0, 6).contains(no_indices));
+    let other_way = "Nearly all reads of the run lay the other way";
+    let nine_in_ten = said(1, 9, 0);
+    assert!(
+        nine_in_ten.contains("9 of these (90.0 %) carry their indices")
+            && !nine_in_ten.contains(other_way),
+        "{nine_in_ten}"
+    );
+    assert!(said(0, 10, 0).contains(other_way));
 }
