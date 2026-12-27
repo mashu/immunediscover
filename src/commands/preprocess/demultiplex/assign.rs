@@ -5,20 +5,15 @@
 use std::path::Path;
 
 use crate::commands::preprocess::pattern::Index;
-use crate::commands::preprocess::wells::{well_of, Well};
+use crate::commands::preprocess::wells::Well;
 use crate::error::{Error, Result};
 use crate::io::reads::{for_each_read, for_each_read_while};
 use crate::pairs::expected::name_of_pair;
-use crate::seq::dna::reverse_complement;
 
 use super::counts::Counts;
 use super::fate::{Fate, Rule};
 use super::given::Given;
 use super::read_files::ReadFiles;
-
-/// How many of the first reads without a pair of indices are also looked
-/// at in the other direction.
-const DIRECTION_SAMPLE: usize = 5_000;
 
 /// A file of reads of the run, with the array index its reads carry.
 pub(super) struct ReadsOfRun<'a> {
@@ -41,7 +36,8 @@ fn first_given_as(
         for_each_read_while(file.path, |record| {
             number += 1;
             if name_of_pair(record.identifier()) == name {
-                let fate = rule.fate_of(record, number, file.path, file.array_index)?;
+                let (fate, _) =
+                    rule.fate_either_way(record, number, file.path, file.array_index)?;
                 if matches!(fate, Fate::Given { .. }) {
                     found = Some(number);
                 }
@@ -96,8 +92,9 @@ pub(super) struct AssignedRead<'a> {
 }
 
 /// Give every read of file `place` of `files` to the donor whose pair
-/// of indices it carries, in the order of the file: the reads given to
-/// a donor go to `given`, those without a pair of indices to their
+/// of indices it carries, in the order of the file. A read that carries
+/// it from its other end is turned round, so that all reads of the table
+/// lie one way. The reads given to a donor go to `given`, those without a pair of indices to their
 /// file. Nothing of the reads is kept. Returns what became of the reads.
 pub(super) fn demultiplex(
     files: &[ReadsOfRun<'_>],
@@ -113,18 +110,11 @@ pub(super) fn demultiplex(
     let earlier_and_this = files.get(..=place).unwrap_or(files);
     for_each_read(file.path, |record| {
         counts.reads += 1;
-        let sequence = record.sequence.as_str();
-        let fate = rule.fate_of(record, counts.reads, file.path, file.array_index)?;
+        let (fate, turned) =
+            rule.fate_either_way(record, counts.reads, file.path, file.array_index)?;
         let (well, expected_errors) = match fate {
             Fate::NoIndices => {
                 counts.unassigned += 1;
-                if counts.direction_sample < DIRECTION_SAMPLE {
-                    counts.direction_sample += 1;
-                    let turned = reverse_complement(sequence);
-                    counts.other_direction += usize::from(turned.is_some_and(|turned| {
-                        well_of(rule.wells, turned.as_bytes(), file.array_index).is_some()
-                    }));
-                }
                 if let Some(unassigned) = read_files.unassigned.as_mut() {
                     unassigned.write(record)?;
                 }
@@ -149,6 +139,8 @@ pub(super) fn demultiplex(
                 expected_errors,
             } => (well, expected_errors),
         };
+        counts.turned += usize::from(turned.is_some());
+        let record = turned.as_ref().unwrap_or(record);
         // The table tells its reads apart by their names: a read needs
         // one, and one that no read before it has.
         let name = record.identifier();
@@ -177,7 +169,7 @@ pub(super) fn demultiplex(
         given.add(&AssignedRead {
             well,
             name,
-            sequence,
+            sequence: &record.sequence,
             expected_errors,
         })?;
         if let Some(writers) = read_files.split.as_mut() {

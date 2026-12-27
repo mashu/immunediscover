@@ -200,7 +200,8 @@ How the indices are compared with a read:
   one, read from its other end (its reverse complement), the forward
   index of the other, and the other way round. A read of the one donor
   that lies the other way, as a library with fragments in both
-  directions has them, would then be a read of the other. Such a sheet
+  directions has them, would then be a read of the other. In every other
+  sheet such reads are turned round and given to their donor. Such a sheet
   is refused, and the message names the two rows; for reads with an
   array index before the forward index it serves, because turned round
   they do not start with the array index.

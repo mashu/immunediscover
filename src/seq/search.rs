@@ -10,7 +10,9 @@
 //! occurrences are one place of the text ([`PatternSet::places`]): the
 //! occurrence that lies inside no other, and those that lie inside it.
 //! Which pattern the text shows at its places is answered by
-//! [`PatternSet::outermost_occurrences`]: the longest.
+//! [`PatternSet::outermost_occurrences`]: the longest. Whoever knows more
+//! of the text than its letters says which it is of the patterns of a
+//! place ([`PatternSet::occurrences_shown`]).
 
 use aho_corasick::{AhoCorasick, MatchKind};
 
@@ -197,19 +199,40 @@ impl PatternSet {
     /// same text holds it at a place of its own. Patterns with the same
     /// letters occur at the same places and are all reported.
     pub fn outermost_occurrences(&self, text: &[u8]) -> Outermost {
-        // Of every place the occurrence that holds the others, and the
-        // patterns with the same letters, which lie on the same bytes.
+        self.occurrences_shown(text, |_| 0)
+    }
+
+    /// As [`PatternSet::outermost_occurrences`], with `choose` to say
+    /// which occurrence of a place is the one the text shows: it is given
+    /// the occurrences of the place, the one that holds the others first,
+    /// and hands back the number of one of them.
+    pub fn occurrences_shown(
+        &self,
+        text: &[u8],
+        choose: impl Fn(&[Occurrence]) -> usize,
+    ) -> Outermost {
+        // Of every place the occurrence that is shown, and the patterns
+        // with the same letters, which lie on the same bytes.
         let mut found: Vec<Occurrence> = self
             .places(text)
             .iter()
             .flat_map(|place| {
-                let outer = place.first().map(Occurrence::span);
+                let shown = place.get(choose(place)).map(Occurrence::span);
                 place
                     .iter()
                     .copied()
-                    .take_while(move |occurrence| Some(occurrence.span()) == outer)
+                    .filter(move |occurrence| Some(occurrence.span()) == shown)
             })
             .collect();
+        // They come in the order of their places, which is not that of
+        // where they begin when one inside another was chosen.
+        found.sort_unstable_by_key(|occurrence| {
+            (
+                occurrence.start,
+                std::cmp::Reverse(occurrence.end),
+                occurrence.pattern,
+            )
+        });
         let mut overlapped: Vec<(usize, usize)> = Vec::new();
         // Of stretches that overlap, the longest; of equally long ones
         // the first. The longest are settled first, so that a stretch

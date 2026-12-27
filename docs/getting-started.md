@@ -113,17 +113,18 @@ of the others, then a chart of the reads per donor, most reads first:
 
 ```
 Of 1,101,377 reads, 1,041,902 (94.6 %) were given to a donor
+  - 520,430 of these (49.9 %) carry their indices when read from their other end; they were turned round, so that all reads of the table lie one way
   - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
   - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
 ```
 
 **Check before going on.**
 
-- Most reads are given to a donor. If many carry no pair of indices, a
-  warning says whether they carry one when read in the other direction
-  (R1 and R2 swapped in step 1, or a library with fragments in both
-  directions) or not at all (check the sheet). The reads themselves are
-  kept in `demux.tsv.unassigned.fastq.gz`.
+- Most reads are given to a donor. In a library with fragments in both
+  directions about half of them lie the other way; they are turned round
+  (the second line, which is missing where all lie one way). If more than
+  half of the reads carry no pair of indices, a warning says so: check the
+  sheet. The reads themselves are kept in `demux.tsv.unassigned.fastq.gz`.
 - Every donor of the plate is in the chart. A donor that is missing got
   no reads at all: check its two index sequences in the sheet.
 - Donors marked `low` have less than a tenth of the usual number of
@@ -315,6 +316,7 @@ Most tables are written compressed, with `.gz` added to the name you give.
 
 ## Next
 
+- [DNA from cell lines](cell-lines.md), if yours is not from blood or saliva
 - [Input files](inputs.md)
 - [Merging read pairs](merge-pairs.md)
 - [`discover alleles` in depth](discover-alleles.md)

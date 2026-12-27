@@ -11,6 +11,8 @@ pub struct Counts {
     pub reads: usize,
     /// Reads given to a donor: the rows of the table.
     pub assigned: usize,
+    /// How many of these lay the other way and were turned round.
+    pub turned: usize,
     /// Reads that carry the pair of indices of a donor that was not asked
     /// for (`--case-pattern`).
     pub left_out: usize,
@@ -19,12 +21,9 @@ pub struct Counts {
     /// Reads that carry a pair of indices and are long enough, but have
     /// more expected errors than asked for.
     pub too_many_errors: usize,
-    /// Reads that carry no pair of indices of the sheet.
+    /// Reads that carry no pair of indices of the sheet, in either
+    /// direction.
     pub unassigned: usize,
-    /// Of the first unassigned reads, how many were looked at in the
-    /// other direction, and how many carry a pair of indices there.
-    pub direction_sample: usize,
-    pub other_direction: usize,
 }
 
 /// The outcome of a read whose donor `--case-pattern` leaves out.
@@ -70,11 +69,10 @@ impl Counts {
     pub(super) fn add(&mut self, other: &Counts) {
         self.reads += other.reads;
         self.assigned += other.assigned;
+        self.turned += other.turned;
         self.left_out += other.left_out;
         self.too_short += other.too_short;
         self.too_many_errors += other.too_many_errors;
         self.unassigned += other.unassigned;
-        self.direction_sample += other.direction_sample;
-        self.other_direction += other.other_direction;
     }
 }

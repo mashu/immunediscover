@@ -124,7 +124,7 @@ struct Ready {
 impl Ready {
     fn of(params: &ExactParams) -> Result<Ready> {
         let db = load_database(&params.alleles)?;
-        let searched = searched_in(&db)?;
+        let searched = searched_in(&db, params.search.gene)?;
         refgene::check(&params.reference_genes, &db, &searched, &params.alleles)?;
         if !params.reference_genes.is_empty() {
             info!("{}", reference_genes_message(&params.reference_genes));

@@ -350,7 +350,11 @@ immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
 ```
 
 A read is given to the donor of the row of the sheet whose forward index
-stands at its start and whose reverse index stands at its end. There is
+stands at its start and whose reverse index stands at its end. A read that
+carries no such pair as it lies is looked at from its other end too: which
+strand of a fragment is read is chance where a library holds fragments in
+both directions. It is then turned round, with its qualities, so that all
+reads of the table lie one way, as every later step needs them. There is
 one such row at most: an [index sheet](inputs.md#index-sheet-which-indices-belong-to-which-donor) in which a
 read could belong to two rows is refused before anything is read. So is
 a sheet in which one row is another turned round (the reverse index of
@@ -364,24 +368,25 @@ donor and what became of the others:
 
 ```
 Of 1,101,377 reads, 1,041,902 (94.6 %) were given to a donor
+  - 520,430 of these (49.9 %) carry their indices when read from their other end; they were turned round, so that all reads of the table lie one way
   - 21,440 (1.9 %) carry a pair of indices but are shorter than 200 bases (--min-length) and are left out
   - 38,035 (3.5 %) carry no pair of indices of the sheet; they are written to demux.tsv.unassigned.fastq.gz
 ```
 
-With `--max-expected-errors` a further line counts the reads left out for
+The second line is there only when reads were turned round. With `--max-expected-errors` a further line counts the reads left out for
 their qualities, and with `--case-pattern` one counts the reads of the
 donors that were not asked for.
 
-Two warnings point to a cause when many reads carry no pair of indices:
+Two warnings point to a cause when something is wrong with the whole run:
 
-- Reads that carry their indices **when read in the other direction**
-  (checked on the first 5,000 such reads). If nearly all reads lie this
-  way, the two files were probably given to `preprocess merge-pairs` in
-  the wrong order, or the sheet describes the reads from their other
-  end. If about half do, the library holds fragments in both directions,
-  and that half is not used.
-- More than half of the reads without a pair of indices, and not turned
-  around: check the index sequences in the sheet.
+- **More than nine in ten of the reads were turned round.** Either the two
+  files were given to `preprocess merge-pairs` in the wrong order, which
+  does no harm, or the sheet describes the reads from their other end. In
+  the second case the reads are now the wrong way round for every later
+  step, which finds no allele: turn the sheet round instead, as the
+  warning says.
+- **More than half of the reads carry no pair of indices**, in either
+  direction: check the index sequences in the sheet.
 
 At the end the reads per donor are shown as a [chart](#charts); donors
 with very few reads are marked.
@@ -513,7 +518,17 @@ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
 allele of the database lies wherever the longer one does. A read counts
 for the longest allele at a place and not for the alleles inside it, so
 a donor that carries the longer allele is not given the shorter ones as
-well, and no read is counted twice for a gene. The same holds for two
+well, and no read is counted twice for a gene. There is one exception,
+where the heptamer says which of the two it is. IGHD1-1 begins with
+`GGTACAAC` behind the heptamer `CACGGTG`. An allele of it that has lost
+one of the two `G` gives reads with `CACGGTG` and `GTACAAC`, and the last
+`G` of the heptamer makes up for the lost one: the longer allele can be
+read there as well, but what stands before it is then no heptamer
+(`CCACGGT`). The shorter allele is counted when, at every end where the
+two differ and a gene of this type has a signal, the three bases of the
+heptamer that recombination needs, and five of its seven in all, stand
+right beside the shorter one, and those three do not stand beside the
+longer one. The same holds for two
 entries that overlap at a place of the read, neither inside the other:
 they are parts of one sequence that were cut at different ends, and a
 read that holds both cannot tell which of them it is. It is counted
@@ -1813,6 +1828,11 @@ chance is 0.73 for a donor with 5 reads of its one allele, 0.28 with 10,
 is `undecided`. With `--max-missed 1` every donor with one allele is
 called homozygous.
 
+**DNA of cell lines.** A line of B cells has lost genes on one or both
+chromosomes, and a donor with two alleles can show one. The command warns
+when donors of the plate lack genes the way such cells do
+([DNA from cell lines](cell-lines.md)).
+
 This holds for what the reads can tell. A second allele that is copied
 far worse than the first, or that is not in the database the search was
 given, is missed with any number of reads. `--min-count` should not be
@@ -1833,6 +1853,7 @@ first names them:
 | `second_missed` | Where one allele passes: the chance that a second one was missed for want of reads, as described above, to four decimals. Empty for two alleles or more. |
 | `total_count` | The reads of all alleles of the gene in the donor that have at least `--min-count`. |
 | `other_alleles` | Every allele of the gene in the donor with at least `--min-count` reads that is neither `allele_1` nor `allele_2`, most reads first: where one allele is called, the allele with the second most reads as well. More than two alleles that pass `--min-ratio` are a sign of a duplicated gene or of contamination. |
+| `copies` | How many copies of the gene the donor has: the `copies` of the alleles with at least `--min-count` reads together, of a donor in several wells the mean of the wells, to one decimal. About 2 where both chromosomes have the gene. A `homozygous` donor with about 1 has it on one chromosome only, or carries a second allele that was not looked for: one that is not in the database, for example a new allele left out because a single donor has it. It is an estimate from the depth of the plate ([Evidence](columns.md#evidence)) and does not enter the call. Empty where the number of an allele is not known; the column is there only when the input has one. |
 | `novel_1`, `novel_2` | Only with `--novel-fasta`: whether `allele_1` and `allele_2` are in it, under any of the names the table gives them. `novel_2` is empty where `allele_2` is. Without `--novel-fasta` the two columns are not written, since which alleles are new is then not known. |
 
 ---
@@ -2291,6 +2312,15 @@ Around such a gene the haplotypes are less reliable: a sequence that is
 not an allele gets haplotypes of its own, beside those of the allele it
 was copied from. If one of the two is doubtful, [exclude](#table-exclude)
 it and run the command again.
+
+### DNA of cell lines
+
+A B cell line has lost genes from one or both chromosomes, and the search
+takes a lost gene for one that the chromosome never had. The haplotypes of
+the V genes next to the join, of the D genes and of the J genes are then
+not those of the people, and the search takes far longer. The command
+warns before it starts when donors of the plate lack genes the way such
+cells do ([DNA from cell lines](cell-lines.md)).
 
 ### How far to trust it
 

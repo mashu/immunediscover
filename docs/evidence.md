@@ -504,7 +504,9 @@ This step can only lower the evidence.
   clearly. In a small run they rarely can, and a gene that most
   chromosomes lack then has up to twice its `copies`.
 - **It needs genomic DNA.** The "same copies in every cell" premise does
-  not hold for expressed repertoires.
+  not hold for expressed repertoires. It holds for a
+  [cell line](cell-lines.md), whose cells have all lost the same genes: a
+  gene that is left on one chromosome has one copy.
 - **It judges amounts.** A real allele that amplifies at a fifth of the
   usual efficiency looks like an artifact. A real molecule from another
   locus gets strong evidence. Neither is a mistake of the method; both

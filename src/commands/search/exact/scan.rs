@@ -439,7 +439,13 @@ mod tests {
             adjust_rss_side: None,
             keep_unfiltered: false,
         };
-        scan(&table, &db, &Searched::of(&db).unwrap(), &settings).unwrap()
+        scan(
+            &table,
+            &db,
+            &Searched::of(&db, GeneType::V).unwrap(),
+            &settings,
+        )
+        .unwrap()
     }
 
     fn scanned(lines: &[String], border: usize, mode: &FlankMode) -> ScanResult {

@@ -477,6 +477,20 @@ gene type. Any option you give yourself takes precedence. Show them with
 | `--min-flank-identity` | 0.75 | 0.62 | 0.5 | 0.75 |
 | `--min-relative-length` | 0.6 | 0.5 | 0.6 | 0.6 |
 
+**Where the numbers come from.** They were chosen by trying, and not
+derived. Those of `-g V` were set to find the alleles known to be in one
+cohort, with the V genes of the human heavy chain; those of D and J on
+the same cohort. They were then tried, unchanged, on made-up plates of the
+genes of all seven human loci in their real surroundings
+(`scripts/check-genomic.py`), and lost no allele there with 20 reads or
+more. `--min-length 283` is the one that depends most on the gene: it
+counts the bases beside the gene as well, up to `--flank-before` and
+`--flank-after`. The V genes of the T cell receptor alpha chain are
+263 to 290 bases long, and of a gene of 263 bases nothing is reported
+when reads show fewer than 20 bases beside it, both sides together and
+indices included. Set it lower for V genes shorter than that, as other
+species can have them.
+
 D genes are short, so they need longer surroundings. These values apply
 with the built-in aligner and with BLAST alike.
 

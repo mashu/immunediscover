@@ -31,12 +31,14 @@ use self::report::{reports, Locus, Report};
 use self::same_gene::{of_one_gene, OneGene};
 use self::stretches::stretches;
 pub use self::stretches::Settings;
+use super::joined::say_who_lacks_genes;
 use super::results::{self, Needs};
 use crate::error::Result;
 use crate::frame::{format_float, round_digits, Frame};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::write_tsv;
 use crate::logging::{counted, some_of};
+use crate::seq::gene_of;
 use crate::seq::locus::{along_loci, locus_in_name, Locus as AlongLocus, Order};
 use crate::{info, warn};
 
@@ -256,6 +258,11 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     );
     let order = params.gene_order.as_deref().map(Order::read).transpose()?;
     say_which_are_crowded(&carried);
+    // Said before the search, which such donors make long.
+    say_who_lacks_genes(
+        rows.iter().map(|row| (row.case.as_str(), gene_of(&row.allele))),
+        "a gene that lacks was lost in the cells and not inherited: haplotypes without the genes next to the join are no haplotypes of these people, stretches come out too long, and the search takes much longer. Use DNA from blood or saliva for haplotypes, or leave these donors out",
+    );
 
     let loci = loci(&carried, order.as_ref(), settings);
     let reports = reports(&loci, min_chromosomes);
