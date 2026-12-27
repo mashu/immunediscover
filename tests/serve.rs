@@ -474,6 +474,67 @@ mod with_the_page {
         assert!(!folder.path().join("kept/plate7").exists());
     }
 
+    /// With few open files allowed, the server answers as many browsers
+    /// at once as leave room for the files they send: twenty that send a
+    /// file at the same moment, slowly, are all written. (With 64 places
+    /// whatever the limit, files could not be opened, and some of them
+    /// were refused.)
+    #[cfg(unix)]
+    #[test]
+    fn few_open_files_make_browsers_wait_and_not_fail() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = env!("CARGO_BIN_EXE_immunediscover");
+        let mut child = Command::new("sh")
+            .args([
+                "-c",
+                "ulimit -n 40 && exec \"$0\" serve --port 0 --workdir kept",
+                program,
+            ])
+            .current_dir(folder.path())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(child.stdout.take().unwrap());
+        let _server = Server(child);
+        let mut first = String::new();
+        said.read_line(&mut first).unwrap();
+        let port: u16 = first
+            .trim_end()
+            .rsplit(':')
+            .next()
+            .and_then(|port| port.trim_end_matches('/').parse().ok())
+            .unwrap_or_else(|| panic!("no port in: {first}"));
+        let content = vec![b'x'; 2000];
+        let statuses: Vec<u16> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..20)
+                .map(|number| {
+                    let content = &content;
+                    scope.spawn(move || {
+                        let path = format!("plate{number}/files/a.tsv");
+                        let mut stream = begun(port, &path, content.len(), "");
+                        for piece in content.chunks(500) {
+                            stream.write_all(piece).unwrap();
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                        }
+                        answered(stream).0
+                    })
+                })
+                .collect();
+            writers
+                .into_iter()
+                .map(|writer| writer.join().unwrap())
+                .collect()
+        });
+        assert_eq!(statuses, [204; 20]);
+        for number in 0..20 {
+            let written = folder
+                .path()
+                .join(format!("kept/plate{number}/files/a.tsv"));
+            assert_eq!(std::fs::read(written).unwrap(), content);
+        }
+    }
+
     /// While two browsers write one file again and again, whoever reads
     /// it gets one of their files, as a whole.
     #[test]
