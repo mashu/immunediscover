@@ -1,11 +1,12 @@
 //! Which alleles of the database are looked for in the reads, and which
 //! of them a read shows at a place.
 
+use super::beside::shown_at;
 use crate::commands::search::{not_looked_for, some_of};
 use crate::error::{Error, Result};
-use crate::logging::with_thousands;
+use crate::logging::{counted, with_thousands};
 use crate::seq::looked_for::LookedFor;
-use crate::seq::Allele;
+use crate::seq::{Allele, GeneType};
 
 /// The alleles of a database that are looked for in the reads, each as
 /// it stands there ([`LookedFor`]).
@@ -16,11 +17,11 @@ use crate::seq::Allele;
 /// sequence are one thing to a read: it is counted once, for the first of
 /// them in the database. And a place of a read is one thing: of alleles
 /// that lie there one inside the other, or overlapping, the read counts
-/// for one ([`PatternSet::outermost_occurrences`]).
-///
-/// [`PatternSet::outermost_occurrences`]: crate::seq::search::PatternSet::outermost_occurrences
+/// for one: the longest, unless the recombination signal stands beside a
+/// shorter one ([`shown_at`]).
 pub struct Searched {
     looked_for: LookedFor,
+    gene: GeneType,
 }
 
 /// What becomes of an allele of the database in the search.
@@ -36,14 +37,15 @@ pub enum Fate {
 }
 
 impl Searched {
-    pub fn of(db: &[Allele]) -> Result<Self> {
+    /// The alleles of a database of genes of the type `gene`.
+    pub fn of(db: &[Allele], gene: GeneType) -> Result<Self> {
         let looked_for = LookedFor::of(db.iter().map(|allele| allele.sequence.as_bytes()))?;
         if looked_for.is_empty() && !db.is_empty() {
             return Err(Error::invalid(
                 "every allele of the database holds a letter other than A, C, G and T, so none of them can lie unchanged in a read. Give a database with the sequences written out",
             ));
         }
-        Ok(Searched { looked_for })
+        Ok(Searched { looked_for, gene })
     }
 
     /// What becomes of allele `number` of the database.
@@ -89,24 +91,23 @@ impl Searched {
     /// and the end not included.
     ///
     /// Where an allele lies, every shorter allele that is a part of it
-    /// lies as well. The read shows the longer one: a shorter allele
-    /// counts only at a place where no longer allele holds it.
+    /// lies as well. The read shows the longer one, unless the
+    /// recombination signal says that the gene ends where the shorter
+    /// one does ([`shown_at`]).
     pub(super) fn in_read(&self, read: &str) -> impl Iterator<Item = Place> + '_ {
-        self.shown_in(read).0.into_iter()
+        self.shown_in(read).places.into_iter()
     }
 
-    /// The alleles a read shows ([`Searched::in_read`]), and the pairs of
-    /// alleles `(counted, not counted)` that overlap at a place of the
-    /// read, neither inside the other: the read is one molecule there and
-    /// counts for the longer of the two.
-    pub(super) fn shown_in(&self, read: &str) -> (Vec<Place>, Vec<Overlap>) {
+    /// The alleles a read shows ([`Searched::in_read`]), and those that lie
+    /// in it and are not counted.
+    pub(super) fn shown_in(&self, read: &str) -> InRead {
         let found = self
             .looked_for
             .patterns()
-            .outermost_occurrences(read.as_bytes());
+            .occurrences_shown(read.as_bytes(), |place| shown_at(read, place, self.gene));
         // A sequence is counted for the first allele that has it.
         let allele = |sequence: usize| self.looked_for.first_of(sequence);
-        let shown = found
+        let places = found
             .occurrences
             .into_iter()
             .filter_map(|hit| Some((allele(hit.pattern)?, hit.start, hit.end)))
@@ -116,8 +117,30 @@ impl Searched {
             .into_iter()
             .filter_map(|(counted, not)| Some((allele(counted)?, allele(not)?)))
             .collect();
-        (shown, overlapped)
+        let by_chance = found.not_shown.into_iter().filter_map(allele).collect();
+        InRead {
+            places,
+            overlapped,
+            by_chance,
+        }
     }
+}
+
+/// What is said of alleles that lie in reads where no gene is: `alleles`
+/// with the number of reads.
+pub(super) fn by_chance_message(db: &[Allele], alleles: &[(usize, usize)]) -> String {
+    format!(
+        "Not counted where they stand without a recombination signal on either side, as so few bases lie in a read by chance: {}",
+        some_of(alleles.iter().map(|&(allele, reads)| {
+            let allele = &db[allele];
+            format!(
+                "{} ({} bases, in {})",
+                allele.name,
+                allele.sequence.len(),
+                counted(reads, "read", "reads")
+            )
+        }))
+    )
 }
 
 /// What is said of reads that hold two alleles overlapping at one place:
@@ -157,6 +180,18 @@ pub(super) type Place = (usize, usize, usize);
 /// other: `(counted, not counted)`.
 pub(super) type Overlap = (usize, usize);
 
+/// The alleles that lie in a read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct InRead {
+    /// Those it shows.
+    pub(super) places: Vec<Place>,
+    /// The pairs that overlap: the read is one molecule there and counts
+    /// for the longer of the two.
+    pub(super) overlapped: Vec<Overlap>,
+    /// Those that lie only where no gene is ([`super::beside`]).
+    pub(super) by_chance: Vec<usize>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,7 +219,7 @@ mod tests {
             ("G*03", "GTACGG"),
             ("H*01", "TTTTGGGG"),
         ]);
-        let searched = Searched::of(&db).unwrap();
+        let searched = Searched::of(&db, GeneType::V).unwrap();
         let names = |read: &str| -> Vec<String> {
             shown(&searched, &db, read)
                 .into_iter()
@@ -203,6 +238,12 @@ mod tests {
             shown(&searched, &db, "ACGTACGGTTCAGAAACGTACGGTTAA"),
             [("G*01".to_string(), 15, 25), ("G*02".to_string(), 0, 13)]
         );
+        // The signal does not stand behind the longer allele here, but
+        // not behind the shorter one either.
+        assert_eq!(names("CCACGTACGGTTCAGCACAGTG"), ["G*02"]);
+        // Here it stands behind the shorter one: its last base and the
+        // heptamer spell the end of the longer one.
+        assert_eq!(names("CCACGTACGGTTCACAGTGCC"), ["G*01"]);
         assert!(searched.messages(&db).is_empty());
         assert!((0..4).all(|allele| searched.fate(allele) == Fate::Own));
     }
@@ -210,7 +251,7 @@ mod tests {
     #[test]
     fn an_allele_with_a_letter_that_is_no_base_is_not_looked_for() {
         let db = db(&[("G*01", "ACGTNCGGTT"), ("G*02", "ACGTACGGTT")]);
-        let searched = Searched::of(&db).unwrap();
+        let searched = Searched::of(&db, GeneType::V).unwrap();
         // The read holds an N where the allele does: N stands for a base
         // that is not known, in either, and they are not known to agree.
         assert!(shown(&searched, &db, "CCACGTNCGGTTCC").is_empty());
@@ -222,7 +263,10 @@ mod tests {
             ["1 of 2 alleles are not looked for, because they hold letters other than A, C, G and T and cannot lie unchanged in a read: G*01"]
         );
         // A database of such alleles alone has nothing to look for.
-        let error = Searched::of(&db[..1]).err().unwrap().to_string();
+        let error = Searched::of(&db[..1], GeneType::V)
+            .err()
+            .unwrap()
+            .to_string();
         assert!(error.contains("every allele of the database"), "{error}");
     }
 
@@ -233,7 +277,7 @@ mod tests {
             ("H*01", "TTTTGGGG"),
             ("G*01", "ACGTACGGTT"),
         ]);
-        let searched = Searched::of(&db).unwrap();
+        let searched = Searched::of(&db, GeneType::V).unwrap();
         // The allele lies in the bases 3 to 12 of the read.
         assert_eq!(
             shown(&searched, &db, "CCACGTACGGTTCC"),

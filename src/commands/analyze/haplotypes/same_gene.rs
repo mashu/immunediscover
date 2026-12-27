@@ -12,6 +12,8 @@
 //! nothing of how its alleles go together, and must not make every two
 //! of them look as if they did.
 
+use std::collections::HashSet;
+
 use super::cohort::{Gene, State};
 use super::limits;
 use crate::stats::multiple_testing::benjamini_hochberg;
@@ -37,6 +39,35 @@ impl OneGene<'_> {
     pub fn more_than_chance(&self) -> bool {
         limits::more_than_chance(self.q_value)
     }
+
+    pub fn far_more_than_chance(&self) -> bool {
+        limits::far_more_than_chance(self.q_value)
+    }
+
+    /// The two alleles, and in how many of the donors who could have both
+    /// they are together: `A*01 and A*02 (40 of the 41 donors with the
+    /// rarer one have both)`.
+    pub fn in_words(&self) -> String {
+        let (with_a, with_b, with_both) = self.donors;
+        format!(
+            "{} and {} ({with_both} of the {} donors with the rarer one have both)",
+            self.gene.name_of(self.states.0),
+            self.gene.name_of(self.states.1),
+            with_a.min(with_b),
+        )
+    }
+}
+
+/// Of every gene among `pairs` the pair that is the least by chance, the
+/// clearest first.
+pub fn clearest_of_each_gene<'p, 'a: 'p>(
+    pairs: impl Iterator<Item = &'p OneGene<'a>>,
+) -> Vec<&'p OneGene<'a>> {
+    let mut clearest: Vec<&OneGene> = pairs.collect();
+    clearest.sort_by(|x, y| x.p_value.total_cmp(&y.p_value));
+    let mut genes = HashSet::new();
+    clearest.retain(|pair| genes.insert(pair.gene.name.as_str()));
+    clearest
 }
 
 /// The chromosomes that the alleles seen of a gene account for: both of

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::common::{listed, read_cells, split_list, Pattern};
+use crate::columns::evidence::SEGREGATES;
 use crate::commands::fasta::records::{self, name_and_rest};
 use crate::error::{Error, Result};
 use crate::frame::Frame;
@@ -70,6 +71,9 @@ struct Found {
     descriptions: BTreeMap<String, usize>,
     /// The donors it was found in.
     donors: HashSet<String>,
+    /// The rows that say that the donors carry it as an allele is
+    /// carried, and those that say that they do not.
+    segregates: (usize, usize),
     /// Its place among the sequences of the table, in the order of
     /// their first rows.
     order: usize,
@@ -247,6 +251,7 @@ struct Cells<'t> {
     sequences: Vec<&'t [Option<String>]>,
     descriptions: Option<(&'t str, &'t [Option<String>])>,
     donors: Option<&'t [Option<String>]>,
+    segregates: Option<&'t [Option<String>]>,
 }
 
 impl<'t> Cells<'t> {
@@ -282,6 +287,10 @@ impl<'t> Cells<'t> {
             },
             donors: match params.min_cases > 1 {
                 true => Some(table.strs(&params.case_column)?),
+                false => None,
+            },
+            segregates: match table.has_column(SEGREGATES) {
+                true => Some(table.strs(SEGREGATES)?),
                 false => None,
             },
         })
@@ -361,6 +370,11 @@ impl<'t> Cells<'t> {
             if let Some(donor) = self.donors.and_then(cell) {
                 of_sequence.donors.insert(donor.to_string());
             }
+            match self.segregates.and_then(cell) {
+                Some("true") => of_sequence.segregates.0 += 1,
+                Some("false") => of_sequence.segregates.1 += 1,
+                _ => {}
+            }
         }
         Ok((found, left_out))
     }
@@ -414,6 +428,31 @@ fn report(left_out: &LeftOut, rows: usize, params: &ToFastaParams) -> Result<()>
         );
     }
     Ok(())
+}
+
+/// Warn of new sequences that the donors do not carry as they carry an
+/// allele. The table says so in a column, but the FASTA file does not, and
+/// the next step takes every sequence of it for an allele.
+fn say_which_are_no_alleles(found: &HashMap<String, Found>) {
+    let mut names: Vec<String> = (found.values())
+        .filter(|of_sequence| of_sequence.segregates.1 > of_sequence.segregates.0)
+        .map(|of_sequence| {
+            let (name, _) = name_of_most_rows(&of_sequence.names);
+            name.to_string()
+        })
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    names.sort();
+    warn!(
+        "{} not carried the way an allele is (`{SEGREGATES}` is false): nearly every donor has it, or it goes with another sequence in a fixed share: {}. It is probably a gene that the database lacks, a second copy of a gene, or an error that comes again and again. Named after the nearest allele, it makes a genotype of that gene wrong in nearly every donor. Look at it before it is used as an allele: give it the name of its own gene, or leave it out (`table exclude` with --alleles)",
+        match names.len() {
+            1 => "1 of the sequences written is".to_string(),
+            sequences => format!("{sequences} of the sequences written are"),
+        },
+        listed(&names)
+    );
 }
 
 /// One record for every sequence, under the name most of its rows have.
@@ -521,6 +560,15 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
             found.len(),
             params.min_cases
         );
+        if params.not_in.is_some() && found.len() < before {
+            info!(
+                "  Of the others some may be alleles that few donors have. Such a donor shows only its other allele of the gene when `search exact` counts with this file, and `analyze genotype` calls it homozygous, with `copies` near 1"
+            );
+        }
+    }
+
+    if params.not_in.is_some() {
+        say_which_are_no_alleles(&found);
     }
 
     let mut records = records_of(found);

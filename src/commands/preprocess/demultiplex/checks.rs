@@ -111,7 +111,7 @@ pub(super) fn rows_are_told_apart_either_way(sheet: &[SheetRow], indices: &Path)
         .collect();
     if !own_turn.is_empty() {
         warn!(
-            "{} of the index sheet {} a reverse index that is the forward index read from its other end (rows {}). If the library holds fragments in both directions, the reads of {} that lie the other way are given to the donor as they lie: they count as reads of the well, but no later step finds an allele in them. In the other wells such reads carry no pair of indices, and the log says how many they are",
+            "{} of the index sheet {} a reverse index that is the forward index read from its other end (rows {}). If the library holds fragments in both directions, the reads of {} that lie the other way are given to the donor as they lie: they count as reads of the well, but no later step finds an allele in them. In the other wells such reads are turned round",
             counted(own_turn.len(), "row", "rows"),
             if own_turn.len() == 1 { "has" } else { "have" },
             some_of(&own_turn, NAMED),

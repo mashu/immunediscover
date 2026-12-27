@@ -521,3 +521,129 @@ fn donors_whose_names_are_equal_as_numbers_are_told_apart() {
     assert_eq!(found, expected);
     assert!(!written.contains("heterozygous"), "{written}");
 }
+
+#[test]
+fn the_copies_of_a_gene_are_those_of_its_alleles_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // As `search exact` writes them. D1: two alleles, one of them in two
+    // wells (1.2 and 0.8, on average 1). D2: one allele on both
+    // chromosomes. D3: one chromosome. D4: of one allele the number is
+    // not known, so it is not of the gene. D5: the allele with 3 reads is
+    // not considered, and neither are its copies.
+    std::fs::write(
+        at.join("found.tsv"),
+        "well\tcase\tgene\tallele_name\tsequence\tcount\tcopies\n\
+         1\tD1\tG\tG*01\tAAAA\t100\t1.2\n\
+         9\tD1\tG\tG*01\tAAAA\t100\t0.8\n\
+         1\tD1\tG\tG*02\tAAAG\t90\t0.9\n\
+         2\tD2\tG\tG*01\tAAAA\t100\t2.13\n\
+         3\tD3\tG\tG*01\tAAAA\t100\t0.98\n\
+         4\tD4\tG\tG*01\tAAAA\t100\t1\n\
+         4\tD4\tG\tG*02\tAAAG\t90\t\n\
+         5\tD5\tG\tG*01\tAAAA\t100\t2\n\
+         5\tD5\tG\tG*02\tAAAG\t3\t0.1\n",
+    )
+    .unwrap();
+    quiet(at, &["analyze", "genotype", "found.tsv", "genotypes.tsv"]);
+    let rows = by_donor(&at.join("genotypes.tsv"));
+    for (donor, genotype, copies) in [
+        ("D1", "heterozygous", "1.9"),
+        ("D2", "homozygous", "2.1"),
+        ("D3", "homozygous", "1.0"),
+        ("D4", "heterozygous", ""),
+        ("D5", "homozygous", "2.0"),
+    ] {
+        let row = &rows[donor];
+        assert_eq!(
+            (row["genotype"].as_str(), row["copies"].as_str()),
+            (genotype, copies),
+            "{donor}"
+        );
+    }
+
+    // A table without the number says nothing of it.
+    std::fs::write(at.join("plain.tsv"), ROWS).unwrap();
+    quiet(
+        at,
+        &["analyze", "genotype", "plain.tsv", "plain-called.tsv"],
+    );
+    assert!(!table(at.join("plain-called.tsv")).has_column("copies"));
+}
+
+/// V genes of the heavy chain, from the far end to the D genes.
+const V: [&str; 8] = [
+    "IGHV3-74", "IGHV1-69", "IGHV4-59", "IGHV3-48", "IGHV3-23", "IGHV3-7", "IGHV1-2", "IGHV6-1",
+];
+
+#[test]
+fn donors_who_lost_the_genes_next_to_the_join_are_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // Eight donors with one allele of every gene; one of them, in the
+    // second table, without the four genes next to the D genes.
+    let found = |lost: &[&str]| -> String {
+        let mut rows = "case\tgene\tallele_name\tsequence\tcount\n".to_string();
+        for donor in 1..=8 {
+            for (i, gene) in V.iter().enumerate() {
+                if donor != 3 || !lost.contains(gene) {
+                    let bases = "ACGT".repeat(i + 3);
+                    rows += &format!("D{donor}\t{gene}\t{gene}*01\t{bases}\t100\n");
+                }
+            }
+        }
+        rows
+    };
+    std::fs::write(at.join("whole.tsv"), found(&[])).unwrap();
+    std::fs::write(at.join("lost.tsv"), found(&V[4..])).unwrap();
+    std::fs::write(at.join("two.tsv"), found(&V[6..])).unwrap();
+    let sign =
+        "3 or more genes in a row that other donors have, next to where gene segments are joined";
+    for command in ["genotype", "haplotypes"] {
+        let said = |input: &str| printed(&run(at, &["analyze", command, input, "result.tsv"]));
+        for input in ["whole.tsv", "two.tsv"] {
+            assert!(!said(input).contains(sign), "{command} {input}");
+        }
+        let said = said("lost.tsv");
+        let wanted =
+            format!("warning: 1 donor lacks {sign}: IGHV genes in 1 donor, at most the 4 from IGHV6-1 to IGHV3-23. This is what is left of a locus in B cells");
+        assert!(said.contains(&wanted), "{command}:\n{said}");
+        std::fs::remove_file(at.join("result.tsv")).unwrap();
+    }
+}
+
+#[test]
+fn an_allele_that_is_with_another_in_every_donor_is_no_allele_of_the_gene() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // Forty donors with two alleles of the gene G as they are inherited (a
+    // quarter with each alone, half with both). In the second table a
+    // sequence of another gene goes under the name of G in all of them.
+    let found = |other: bool| -> String {
+        let mut rows = "case\tgene\tallele_name\tsequence\tcount\n".to_string();
+        for donor in 0..40 {
+            let mut carried = match donor % 4 {
+                0 => vec![("G*01", "AAAA")],
+                1 => vec![("G*02", "AAAC")],
+                _ => vec![("G*01", "AAAA"), ("G*02", "AAAC")],
+            };
+            if other {
+                carried.push(("G*01_S1234", "AAAG"));
+            }
+            for (name, bases) in carried {
+                rows += &format!("D{donor}\tG\t{name}\t{bases}\t100\n");
+            }
+        }
+        rows
+    };
+    std::fs::write(at.join("one.tsv"), found(false)).unwrap();
+    std::fs::write(at.join("two.tsv"), found(true)).unwrap();
+    let said = |input: &str| printed(&run(at, &["analyze", "genotype", input, "result.tsv"]));
+    let sign = "more often than one allele on each chromosome brings about";
+    assert!(!said("one.tsv").contains(sign));
+    let said = said("two.tsv");
+    assert!(
+        said.contains(&format!("warning: 1 gene has two alleles in the same donors {sign}: G*01 and G*01_S1234 (30 of the 30 donors with the rarer one have both). ")),
+        "{said}"
+    );
+}

@@ -1,5 +1,6 @@
 //! `search exact`: count exact occurrences of database alleles in reads.
 
+mod beside;
 pub mod border;
 mod chart;
 mod command;
@@ -8,6 +9,7 @@ pub mod flanks;
 pub mod frequencies;
 mod genes;
 mod messages;
+mod other_end;
 mod plate;
 pub mod refgene;
 pub mod rows;
@@ -184,8 +186,8 @@ impl Nothing {
 
 /// The alleles of a database that are looked for, with what is said of
 /// those that are not.
-fn searched_in(db: &[Allele]) -> Result<searched::Searched> {
-    let searched = searched::Searched::of(db)?;
+fn searched_in(db: &[Allele], gene: GeneType) -> Result<searched::Searched> {
+    let searched = searched::Searched::of(db, gene)?;
     for message in searched.messages(db) {
         info!("{message}");
     }
@@ -198,7 +200,7 @@ pub fn exact_search(
     db: &[Allele],
     settings: &ExactSearchSettings,
 ) -> Result<ExactSearch> {
-    search(table, db, &searched_in(db)?, settings)
+    search(table, db, &searched_in(db, settings.gene)?, settings)
 }
 
 /// [`exact_search`] with the alleles that are looked for already worked

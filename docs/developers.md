@@ -631,6 +631,49 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       in a base or two can be the other one: a new allele of IGHD1-1 was
       reported as one of IGHD1-20, and `analyze genotype` then called the
       first homozygous and the second heterozygous, both wrongly.
+- **0.17.0**: plates of every human locus and of cell lines.
+    - **`preprocess demultiplex`.** A read that carries its indices from its
+      other end is turned round and given to its donor
+      (`demultiplex/fate.rs`). Before, half of a library with fragments in
+      both directions was left out with a warning, and nothing could use
+      it.
+    - **`search exact`.** An allele that has lost a base at the edge of a
+      run can lie inside the longer allele it comes from, with a base of
+      the heptamer in place of the lost one. The heptamer now says which of
+      the two a read shows (`exact/beside.rs`). Before, the longer one was
+      counted, against what `discover alleles` had found: on a made-up
+      plate of D genes 16 donors who had both alleles were called
+      homozygous. An allele that is counted in a donor who has a longer or
+      a shorter one that the database lacks is named in a warning
+      (`exact/other_end.rs`).
+    - **D genes of a few bases.** The gene TRDD1 has 8 bases, and 28 bases
+      before it stand 8 that differ from it in one. On a made-up plate with
+      an allele of these bases it was reported for every donor whose reads
+      reach so far. An allele of fewer than 12 bases now counts only beside
+      a recombination signal.
+    - **Donors with few genes left.** Which donors have a gene, and which
+      only show strays of it, was judged by the share of the gene in the
+      reads of the donor. A cell line that has a single D gene left gives it
+      every read, and with four such lines on a plate the donors with all D
+      genes, at 3 % for this one, were taken for strays: `search exact`
+      reported the gene for none of them. The share is now held against
+      what a gene gives in the same donor (`columns/plate.rs`).
+    - **`analyze genotype`.** The column `copies` says how many copies of
+      the gene the donor has: a `homozygous` donor with one lacks the gene
+      on a chromosome, or has an allele that was not looked for.
+    - **A gene that the database lacks.** `table to-fasta --not-in` names
+      the new sequences that do not segregate, and `analyze genotype` the
+      genes with two alleles in the same donors more often than one allele
+      on each chromosome gives. Before, only a column said so, and the
+      genotypes of the gene nearest to the missing one were wrong without
+      a word (93 of 1,031 on a made-up plate of D genes that lacks two).
+    - **Cell lines.** `analyze genotype` and `analyze haplotypes` warn when
+      donors lack the genes next to where segments are joined, as B cell
+      lines do (`analyze/joined.rs`), and a
+      [page of the guide](cell-lines.md) says what such DNA can and cannot
+      tell.
+    - **Checks.** `scripts/check-genomic.py` holds the whole program
+      against made-up plates of sixteen kinds of genes.
 
 ## Building and testing
 
@@ -654,7 +697,7 @@ cargo llvm-cov --html          # target/llvm-cov/html/index.html
 ```
 
 The number is for the Rust sources. The JavaScript of the web app has its
-own tests (`node --test web/test/`), which cover what it computes and not
+own tests (`node --test web/test/*.test.mjs`), which cover what it computes and not
 what it draws.
 
 Rust 1.89 or newer: the job `msrv` of the CI builds and tests with
@@ -1124,6 +1167,8 @@ src/
                  CHMMera), errors (the error rate of a plate), verdict
                  (the answer and its reason), table, words},
                  wells (reads that came from another well),
+                 joined (donors who lack genes the way cells do that
+                 joined their gene segments),
                  haplotypes/{cohort (what was seen), site (one gene),
                  pool (the model: how probable a cohort is), sample
                  (what the donors carry, by sampling), run (a run of
@@ -1268,6 +1313,10 @@ scripts/      web-app.sh (build the program for the browser, serve or
               check-haplotypes.py and check-spillover.py (made-up cohorts
               and plates whose truth is known, against which `analyze
               haplotypes` and the spill-over mark are measured);
+              check-genomic.py with genomic_plate.py (plates made
+              molecule by molecule from the genes of seven loci as they
+              stand in the genome, data/genes-GRCh38.tsv.gz, run through
+              the whole program);
               compare-merging-with-usearch.sh, compare-merging-with-pear.jl
               and compare-chimera-with-chmmera.jl (the same inputs through
               another program, side by side; a difference is looked into,
@@ -1415,6 +1464,26 @@ Design rules followed throughout:
   once called sure of what was wrong. The numbers in the user guide
   under "Blocks" and "How far to trust it" come from it, and so do the
   limits of `Support` and the sentences the page shows beside a support.
+- **The whole program is held against plates of genomic DNA of which every
+  read is known.** The plate of the tests (`tests/common/plate.rs`) and the
+  example plate of the page give every read the one allele of the one
+  chromosome it is made from, as genomic DNA has it, and nothing else is
+  true of real plates: they are far too even. Their genes are copied
+  equally well, no molecule is joined from two, no error is shared by
+  several reads, nothing is read from another well. That is right for a
+  test that compares a table cell by cell and wrong for judging a method.
+  `scripts/genomic_plate.py` makes a plate in the order of the laboratory
+  (chromosomes, molecules, copies with their errors and chimeras, indices,
+  the sequencer), from blood or from cell lines, with the genes of all
+  seven human loci between the bases that stand beside them in GRCh38.
+  `scripts/check-genomic.py` runs the steps a user takes and counts the
+  alleles found, missed and made up, and the genotypes that are right. It
+  checks as it goes that no read that was not joined holds two alleles.
+  Its figures for the laboratory are chosen to look like a usual run and
+  are not measured on one. Run it before and after a change of a threshold,
+  a preset or a rule of counting, on several loci and seeds: a number that
+  helps one kind of gene and harms another is fitted to a data set. CI runs
+  four small plates of it, two of them of cell lines.
 - **The mark of possible spill-over is held against plates whose
   spill-over is known.** `columns/spill/` holds every well against every
   other by a likelihood ratio: `plate.rs` says what every allele is in

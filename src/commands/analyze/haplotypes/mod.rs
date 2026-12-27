@@ -28,15 +28,17 @@ use self::cohort::Gene;
 pub use self::cohort::{carried, Carried};
 pub use self::limits::Support;
 use self::report::{reports, Locus, Report};
-use self::same_gene::{of_one_gene, OneGene};
+use self::same_gene::{clearest_of_each_gene, of_one_gene, OneGene};
 use self::stretches::stretches;
 pub use self::stretches::Settings;
+use super::joined::say_who_lacks_genes;
 use super::results::{self, Needs};
 use crate::error::Result;
 use crate::frame::{format_float, round_digits, Frame};
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::write_tsv;
 use crate::logging::{counted, some_of};
+use crate::seq::gene_of;
 use crate::seq::locus::{along_loci, locus_in_name, Locus as AlongLocus, Order};
 use crate::{info, warn};
 
@@ -209,14 +211,11 @@ fn say_what_was_found(reports: &[Report<'_>], genes: usize, settings: &Settings)
 /// each chromosome gives.
 fn say_which_meet_too_often(pairs: &[OneGene<'_>]) {
     let often = || pairs.iter().filter(|pair| pair.more_than_chance());
-    if let Some(clearest) = often().min_by(|x, y| x.p_value.total_cmp(&y.p_value)) {
-        let (with_a, with_b, with_both) = clearest.donors;
+    if let Some(clearest) = clearest_of_each_gene(often()).first() {
         info!(
-            "Two alleles of one gene in the same donors more often than chance brings about: {} pairs, the clearest {} and {} ({with_both} of the {} donors with the rarer one have both). Either the gene is there twice on a chromosome, or one of the two is no allele of it",
+            "Two alleles of one gene in the same donors more often than chance brings about: {} pairs, the clearest {}. Either the gene is there twice on a chromosome, or one of the two is no allele of it",
             often().count(),
-            clearest.gene.name_of(clearest.states.0),
-            clearest.gene.name_of(clearest.states.1),
-            with_a.min(with_b),
+            clearest.in_words(),
         );
     }
 }
@@ -256,6 +255,11 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     );
     let order = params.gene_order.as_deref().map(Order::read).transpose()?;
     say_which_are_crowded(&carried);
+    // Said before the search, which such donors make long.
+    say_who_lacks_genes(
+        rows.iter().map(|row| (row.case.as_str(), gene_of(&row.allele))),
+        "a gene that lacks was lost in the cells and not inherited: haplotypes without the genes next to the join are no haplotypes of these people, stretches come out too long, and the search takes much longer. Use DNA from blood or saliva for haplotypes, or leave these donors out",
+    );
 
     let loci = loci(&carried, order.as_ref(), settings);
     let reports = reports(&loci, min_chromosomes);

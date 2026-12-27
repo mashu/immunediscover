@@ -371,6 +371,145 @@ mod tests {
             .is_empty());
     }
 
+    /// Rows of one flank version each: donor, gene, nearest allele, the
+    /// sequence, its reads and ratio with these flanks, and in all.
+    type Version<'a> = (&'a str, &'a str, &'a str, &'a str, (i64, f64), (i64, f64));
+
+    fn versions(rows: &[Version]) -> Frame {
+        Frame::from_columns([
+            ("well", Column::from_ints(rows.iter().map(|_| 1))),
+            ("case", Column::from_strings(rows.iter().map(|row| row.0))),
+            ("gene", Column::from_strings(rows.iter().map(|row| row.1))),
+            ("sseqid", Column::from_strings(rows.iter().map(|row| row.2))),
+            (
+                ALLELE_KEY,
+                Column::from_strings(rows.iter().map(|row| row.3)),
+            ),
+            (
+                "full_count",
+                Column::from_ints(rows.iter().map(|row| row.4 .0)),
+            ),
+            (
+                "full_ratio",
+                Column::from_floats(rows.iter().map(|row| row.4 .1)),
+            ),
+            ("count", Column::from_ints(rows.iter().map(|row| row.5 .0))),
+            (
+                "ratio",
+                Column::from_floats(rows.iter().map(|row| row.5 .1)),
+            ),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn the_reason_names_every_threshold_no_flank_version_reaches() {
+        let thresholds = CountThresholds::same(10, 0.1);
+        let reason = |best: (i64, f64)| {
+            let table = versions(&[
+                ("D1", "G", "G*01", "seq", (3, 0.02), (30, 0.3)),
+                ("D1", "G", "G*02", "seq", best, (30, 0.3)),
+            ]);
+            let lost = find_flank_split_alleles(&table, &thresholds).unwrap();
+            assert!(lost.len() < 2);
+            lost.first().map(|lost| {
+                // It goes under the name its best version has.
+                assert_eq!(lost.sseqid, "G*02");
+                assert_eq!((lost.best_full_count, lost.best_full_ratio), best);
+                lost.reason.clone()
+            })
+        };
+        assert_eq!(reason((9, 0.1)).as_deref(), Some("full_count"));
+        assert_eq!(reason((10, 0.09)).as_deref(), Some("full_ratio"));
+        assert_eq!(reason((9, 0.09)).as_deref(), Some("full_count+full_ratio"));
+        // At both thresholds it is reported, so nothing was lost.
+        assert_eq!(reason((10, 0.1)), None);
+    }
+
+    #[test]
+    fn a_sequence_too_weak_with_all_its_reads_is_not_lost_to_its_flanks() {
+        let thresholds = CountThresholds::same(10, 0.1);
+        for all in [(9, 0.5), (30, 0.09)] {
+            let table = versions(&[("D1", "G", "G*01", "seq", (5, 0.05), all)]);
+            let lost = find_flank_split_alleles(&table, &thresholds).unwrap();
+            assert!(lost.is_empty(), "{all:?}");
+        }
+        // At both thresholds it is not too weak.
+        let table = versions(&[("D1", "G", "G*01", "seq", (5, 0.05), (10, 0.1))]);
+        let lost = find_flank_split_alleles(&table, &thresholds).unwrap();
+        assert_eq!(lost.len(), 1);
+    }
+
+    #[test]
+    fn what_was_lost_is_written_by_gene_and_donor_with_the_most_reads_first() {
+        let table = versions(&[
+            ("D2", "G2", "G2*01", "a", (5, 0.5), (20, 0.5)),
+            ("D1", "G2", "G2*01", "a", (5, 0.5), (21, 0.5)),
+            ("D1", "G2", "G2*02", "b", (6, 0.5), (22, 0.5)),
+            ("D3", "G1", "G1*01", "c", (7, 0.5), (23, 0.5)),
+        ]);
+        let thresholds = CountThresholds::same(10, 0.1);
+        let lost = find_flank_split_alleles(&table, &thresholds).unwrap();
+        let order: Vec<(&str, &str, i64)> = (lost.iter())
+            .map(|lost| (lost.gene.as_str(), lost.case.as_str(), lost.count))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("G1", "D3", 23),
+                ("G2", "D1", 22),
+                ("G2", "D1", 21),
+                ("G2", "D2", 20)
+            ]
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let output = dir.path().join("found.tsv");
+        let written = report_flank_split_losses(&lost, &thresholds, &output)
+            .unwrap()
+            .unwrap();
+        assert_eq!(written, dir.path().join("found.flank-split.tsv.gz"));
+        let table = crate::io::tsv::read_tsv(&written).unwrap();
+        assert_eq!(table.nrows(), 4);
+        assert_eq!(table.written("gene").unwrap(), ["G1", "G2", "G2", "G2"]);
+        assert_eq!(table.written("case").unwrap(), ["D3", "D1", "D1", "D2"]);
+        assert_eq!(table.written("count").unwrap(), ["23", "22", "21", "20"]);
+        assert_eq!(
+            table.written("best_full_count").unwrap(),
+            ["7", "6", "5", "5"]
+        );
+        assert_eq!(table.written("reason").unwrap(), ["full_count"; 4]);
+
+        // Nothing lost, nothing written.
+        let none = dir.path().join("none.tsv");
+        assert!(report_flank_split_losses(&[], &thresholds, &none)
+            .unwrap()
+            .is_none());
+        assert!(!dir.path().join("none.flank-split.tsv.gz").exists());
+    }
+
+    #[test]
+    fn of_many_alleles_the_six_in_most_donors_are_named() {
+        let table: Vec<(String, String)> = (1..=8)
+            .flat_map(|allele| {
+                (0..allele).map(move |donor| (format!("D{donor}"), format!("G*0{allele}")))
+            })
+            .collect();
+        let rows: Vec<Version> = (table.iter())
+            .map(|(donor, allele)| {
+                let own: Version = (donor, "G", allele, allele, (5, 0.5), (20, 0.5));
+                own
+            })
+            .collect();
+        let lost =
+            find_flank_split_alleles(&versions(&rows), &CountThresholds::same(10, 0.1)).unwrap();
+        assert_eq!(
+            gene_line("G", &lost.iter().collect::<Vec<_>>()),
+            "G: 36 times in 8 donors, 720 reads in all (G*08 in 8, G*07 in 7, G*06 in 6, \
+             G*05 in 5, G*04 in 4, G*03 in 3, 2 more alleles)"
+        );
+    }
+
     #[test]
     fn sidecar_names() {
         assert_eq!(

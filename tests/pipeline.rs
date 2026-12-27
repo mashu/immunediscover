@@ -329,6 +329,12 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
             said.contains("Array index counts"),
             "expected a chart of the top array indices, got: {said}"
         );
+        assert!(
+            said.contains(&format!("  1. {ARRAY_INDEX}  "))
+                && said.contains(" reads (80.0 %)")
+                && said.contains(" reads (10.0 %)"),
+            "{said}"
+        );
         // What was found is written beside the result: the array indices
         // of the reads (the one that stands a base too late is read as
         // another), the common one marked as used.
@@ -1273,6 +1279,52 @@ fn a_d_gene_is_told_by_its_bases_not_by_its_signals() {
     }));
 }
 
+/// Genomic DNA has one allele of a gene on a chromosome and a read is
+/// made from one chromosome, without somatic mutations: the plate the
+/// tests run on has to be so.
+#[test]
+fn every_read_of_the_plate_is_one_allele_of_one_chromosome() {
+    let plate = Plate::generate();
+    let mut of_copy = std::collections::BTreeMap::new();
+    let mut with_an_error = 0;
+    for read in &plate.reads {
+        let donor = (plate.indices.iter())
+            .position(|(forward, reverse, _)| read.starts_with(forward) && read.ends_with(reverse))
+            .expect("a read of a donor");
+        let mut alleles: Vec<&String> = plate.genotypes[donor].iter().flatten().collect();
+        alleles.sort();
+        alleles.dedup();
+        let shown: Vec<&&String> = alleles.iter().filter(|a| read.contains(**a)).collect();
+        match shown[..] {
+            [allele] => *of_copy.entry((donor, (*allele).clone())).or_insert(0) += 1,
+            // A read with an error is one base from an allele of its donor.
+            [] => {
+                let near = alleles.iter().any(|allele| {
+                    (0..=read.len() - allele.len()).any(|at| {
+                        let bases = &read.as_bytes()[at..at + allele.len()];
+                        (bases.iter().zip(allele.bytes()))
+                            .filter(|(a, b)| **a != *b)
+                            .count()
+                            == 1
+                    })
+                });
+                assert!(near, "{read}");
+                with_an_error += 1;
+            }
+            _ => panic!("a read holds {} alleles", shown.len()),
+        }
+    }
+    // As many reads for every chromosome that has the allele.
+    for ((donor, allele), reads) in of_copy {
+        let copies = plate.genotypes[donor]
+            .iter()
+            .flatten()
+            .filter(|a| **a == allele);
+        assert_eq!(reads, READS_PER_COPY * copies.count());
+    }
+    assert_eq!(with_an_error, 2 * 2 * DONORS * GENES);
+}
+
 #[test]
 fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let dir = tempfile::tempdir().unwrap();
@@ -1314,33 +1366,44 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     let said = printed(&output);
     assert_eq!((with_strays.len(), reads.len()), (3895, 3840));
     for line in [
-        "Of 3,895 reads, 3,840 (98.6 %) were given to a donor".to_string(),
+        "Of 3,895 reads, 3,870 (99.4 %) were given to a donor".to_string(),
+        "  - 30 of these (0.8 %) carry their indices when read from their other end; they were turned round, so that all reads of the table lie one way".to_string(),
         "  - 5 (".to_string(),
         "carry a pair of indices but are shorter than 200 bases (--min-length) and are left out"
             .to_string(),
-        "  - 50 (".to_string(),
+        "  - 20 (".to_string(),
         "carry no pair of indices of the sheet; they are written to strays.tsv.unassigned.fastq.gz"
             .to_string(),
-        "warning: Of the first 50 reads without a pair of indices, 30 (60 %) carry one when read in the other direction. The library holds fragments in both directions".to_string(),
     ] {
         assert!(said.contains(&line), "missing \"{line}\" in:\n{said}");
     }
-    // The table holds the same reads as without the strays.
-    assert_eq!(table(dir.path().join("strays.tsv.gz")).nrows(), reads.len());
+    // The table holds the same reads as without the strays, and the
+    // thirty that lay the other way, turned round: each is the read it
+    // was made from, in the same well.
+    let of_strays = table(dir.path().join("strays.tsv.gz"));
+    assert_eq!(of_strays.nrows(), reads.len() + 30);
+    let [names, bases, wells] =
+        ["name", "genomic_sequence", "well"].map(|name| column(&of_strays, name));
+    for (i, (_, original)) in reads.iter().take(30).enumerate() {
+        let at = names.iter().position(|name| *name == format!("turned{i}"));
+        let at = at.expect("the turned read is in the table");
+        assert_eq!((&bases[at], &wells[at]), (&bases[i], &wells[i]));
+        assert_eq!(&bases[at], original);
+    }
     // What became of the reads stands in a table beside it. Most reads
     // were given to a donor, so nothing is said about too few.
     assert_eq!(
         std::fs::read_to_string(dir.path().join("strays.tsv.reads.tsv")).unwrap(),
-        "outcome\treads\tshare\ngiven to a donor\t3840\t0.9859\ntoo short\t5\t0.0013\nno pair of indices\t50\t0.0128\n"
+        "outcome\treads\tshare\ngiven to a donor\t3870\t0.9936\ntoo short\t5\t0.0013\nno pair of indices\t20\t0.0051\n"
     );
     assert!(
         !said.contains("of the reads were given to a donor."),
         "{said}"
     );
-    // The file holds the fifty reads, whole and under their names.
+    // The file holds the twenty reads, whole and under their names.
     let kept = fastq_reads(&unpacked(dir.path(), "strays.tsv.unassigned.fastq.gz"));
-    assert_eq!(kept.len(), 50);
-    assert_eq!(kept[..], with_strays[reads.len()..reads.len() + 50]);
+    assert_eq!(kept.len(), 20);
+    assert_eq!(kept[..], with_strays[reads.len() + 30..reads.len() + 50]);
 
     // Reads without qualities are kept as FASTA; the file of the run
     // before, which no longer belongs to the result, is gone.
@@ -1361,8 +1424,8 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     );
     assert!(!dir.path().join("strays.tsv.unassigned.fastq.gz").exists());
     let kept = unpacked(dir.path(), "strays.tsv.unassigned.fasta.gz");
-    assert_eq!(kept.matches('>').count(), 50);
-    assert!(kept.starts_with(">turned0 of "), "{kept}");
+    assert_eq!(kept.matches('>').count(), 20);
+    assert!(kept.starts_with(">stray0"), "{kept}");
 
     // On request the reads are only counted.
     let output = run(
@@ -1384,7 +1447,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     assert!(!dir.path().join("counted.tsv.unassigned.fastq.gz").exists());
 
     // Reads that all lie the other way: the files of the pairs were
-    // probably swapped.
+    // probably swapped. Turned round they give the table of the plate.
     let turned: Vec<(String, String)> = reads
         .iter()
         .map(|(name, bases)| (name.clone(), reverse_complement(bases)))
@@ -1402,8 +1465,13 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     );
     let said = printed(&output);
     assert!(
-        said.contains("Nearly all reads of the run lie this way: the two files may have been given to `preprocess merge-pairs` in the wrong order"),
+        said.contains("Nearly all reads of the run lay the other way: the two files may have been given to `preprocess merge-pairs` in the wrong order"),
         "{said}"
+    );
+    demultiplexed_table(&dir);
+    assert_eq!(
+        unpacked(dir.path(), "turned.tsv.gz"),
+        unpacked(dir.path(), "reference.tsv.gz")
     );
 
     // Reads that carry nothing known: the index sheet is the first suspect.
@@ -1423,7 +1491,7 @@ fn reads_without_a_pair_of_indices_are_counted_and_kept() {
     );
     let said = printed(&output);
     assert!(
-        said.contains("warning: More than half of the reads carry no pair of indices of the sheet. Check the index sequences"),
+        said.contains("warning: More than half of the reads carry no pair of indices of the sheet, in either direction. Check the index sequences"),
         "{said}"
     );
 }

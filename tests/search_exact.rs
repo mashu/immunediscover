@@ -1811,3 +1811,142 @@ fn an_allele_with_a_threshold_of_its_own_is_not_held_to_the_ratio_of_the_others(
     let (found, _) = exact(dir.path(), &["--allele-thresholds", "expected.tsv"]);
     assert_eq!(found.nrows(), 4);
 }
+
+/// The genes of the seven human loci with the bases around them in the
+/// reference genome, 100 on either side (`scripts/data`), by locus and
+/// segment: the name of the gene, what stands before it, it, and after it.
+fn human_genes() -> BTreeMap<String, Vec<[String; 4]>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/data/genes-GRCh38.tsv.gz");
+    let mut kinds: BTreeMap<String, Vec<[String; 4]>> = BTreeMap::new();
+    for row in rows_of(&table(path)) {
+        kinds
+            .entry(format!("{}{}", row["locus"], row["segment"]))
+            .or_default()
+            .push(["gene", "before", "sequence", "after"].map(|column| row[column].clone()));
+    }
+    kinds
+}
+
+#[test]
+fn every_human_gene_is_found_in_its_own_surroundings_and_with_its_own_ends() {
+    const READS: usize = 6;
+    let kinds = human_genes();
+    assert_eq!(kinds.len(), 17);
+    assert_eq!(kinds.values().map(Vec::len).sum::<usize>(), 331);
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    let sign = "in donors who may not have";
+    for (kind, genes) in &kinds {
+        let mut database = String::new();
+        // Genes with one sequence cannot be told apart: they are counted
+        // for the first.
+        let mut reads_of: BTreeMap<&str, (&str, usize)> = BTreeMap::new();
+        let mut reads = Vec::new();
+        for [gene, before, bases, after] in genes {
+            let _ = writeln!(database, ">{gene}*01\n{bases}");
+            reads_of.entry(bases).or_insert((gene, 0)).1 += READS;
+            for _ in 0..READS {
+                reads.push((1, "D1", format!("{before}{bases}{after}")));
+            }
+        }
+        std::fs::write(at.join("genes.fasta"), database).unwrap();
+        write_reads_without_errors(&at.join("reads.tsv"), &reads);
+        let segment = &kind[3..];
+        let search = |reads: &str| {
+            let said = quiet(
+                at,
+                &[
+                    "search",
+                    "exact",
+                    reads,
+                    "genes.fasta",
+                    "found.tsv",
+                    "-g",
+                    segment,
+                ],
+            );
+            (said, rows_of(&table(at.join("found.tsv.gz"))))
+        };
+        let (said, found) = search("reads.tsv");
+        assert!(!said.contains(sign), "{kind}:\n{said}");
+        let counted: BTreeMap<String, usize> = (found.iter())
+            .map(|row| (row["gene"].clone(), row["count"].parse().unwrap()))
+            .collect();
+        let wanted: BTreeMap<String, usize> = (reads_of.values())
+            .map(|(gene, reads)| (gene.to_string(), *reads))
+            .collect();
+        assert_eq!(counted, wanted, "{kind}");
+
+        // The first gene, as it is in one donor, and in another with a base
+        // more on the side of its signal, one the signal does not begin with.
+        let [gene, before, bases, after] = &genes[0];
+        let longer = match segment {
+            "J" => format!("{before}A{bases}{after}"),
+            _ => format!("{before}{bases}T{after}"),
+        };
+        let mut reads = copies_in_d1(&longer, 10);
+        reads.extend((0..10).map(|_| (2, "D2", format!("{before}{bases}{after}"))));
+        write_reads_without_errors(&at.join("longer.tsv"), &reads);
+        let (said, found) = search("longer.tsv");
+        assert_eq!(found.len(), 2, "{kind}");
+        let side = if segment == "J" { "before" } else { "after" };
+        assert!(
+            said.contains(&format!(
+                "warning: 1 allele is counted {sign} it: the recombination signal, which stands next to a gene, does not stand next to the allele there: {gene}*01 in 1 donor (1 base farther out, {side} the allele). "
+            )),
+            "{kind}:\n{said}"
+        );
+    }
+}
+
+/// The human genome has eight bases before the gene TRDD1 that differ from
+/// the gene in one. An allele with these bases, made up here, would be found
+/// in every donor.
+#[test]
+fn a_d_gene_of_eight_bases_is_not_counted_where_the_bases_stand_by_chance() {
+    let genes = human_genes();
+    let [_, before, first, after] = (genes["TRDD"].iter())
+        .find(|gene| gene[0] == "TRDD1")
+        .unwrap();
+    let other = "GATATAGT";
+    assert!(before.contains(other) && first != other);
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(
+        at.join("d.fasta"),
+        format!(">TRDD1*01\n{first}\n>TRDD1*new\n{other}\n"),
+    )
+    .unwrap();
+    let search = |allele: &str| {
+        let read = format!("{before}{allele}{after}");
+        write_reads_without_errors(&at.join("reads.tsv"), &copies_in_d1(&read, 10));
+        let said = quiet(
+            at,
+            &[
+                "search",
+                "exact",
+                "reads.tsv",
+                "d.fasta",
+                "found.tsv",
+                "-g",
+                "D",
+            ],
+        );
+        let found = rows_of(&table(at.join("found.tsv.gz")));
+        let found: Vec<(String, String)> = (found.iter())
+            .map(|row| (row["allele_name"].clone(), row["pre_heptamer"].clone()))
+            .collect();
+        (found, said)
+    };
+    let heptamer = &before[before.len() - 7..];
+    let (found, said) = search(first);
+    assert_eq!(found, [("TRDD1*01".to_string(), heptamer.to_string())]);
+    assert!(
+        said.contains("as so few bases lie in a read by chance: TRDD1*new (8 bases, in 10 reads)"),
+        "{said}"
+    );
+    // A donor who has it: counted beside its own signal, and nothing said.
+    let (found, said) = search(other);
+    assert_eq!(found, [("TRDD1*new".to_string(), heptamer.to_string())]);
+    assert!(!said.contains("by chance"), "{said}");
+}

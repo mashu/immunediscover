@@ -23,10 +23,12 @@ pub struct Row<'a> {
     /// table without sequences.
     pub identity: &'a str,
     pub reads: i64,
+    /// How many copies the reads amount to, where the table says it.
+    pub copies: Option<f64>,
 }
 
 /// An allele of a donor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Allele<'a> {
     /// The name of the row with the most reads; of several, the first by
     /// name.
@@ -35,10 +37,13 @@ pub struct Allele<'a> {
     pub names: BTreeSet<&'a str>,
     /// Its reads in the donor: those of every well, each taken once.
     pub reads: i64,
+    /// Its copies in the donor: the mean of its wells, of those where
+    /// they are known.
+    pub copies: Option<f64>,
 }
 
 /// The alleles of one gene in one donor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Carried<'a> {
     pub donor: &'a str,
     pub gene: &'a str,
@@ -52,7 +57,7 @@ pub struct Carried<'a> {
 pub fn alleles_of<'a>(rows: &[Row<'a>]) -> Vec<Carried<'a>> {
     let mut place: HashMap<(&str, &str), usize> = HashMap::new();
     // Per donor and gene, per allele, per well: the rows.
-    type Wells<'a> = BTreeMap<&'a str, Vec<(i64, &'a str)>>;
+    type Wells<'a> = BTreeMap<&'a str, Vec<(i64, &'a str, Option<f64>)>>;
     let mut found: Vec<(&str, &str, BTreeMap<&str, Wells<'a>>)> = Vec::new();
     for row in rows {
         let at = *place.entry((row.donor, row.gene)).or_insert_with(|| {
@@ -65,7 +70,7 @@ pub fn alleles_of<'a>(rows: &[Row<'a>]) -> Vec<Carried<'a>> {
             .or_default()
             .entry(row.well)
             .or_default()
-            .push((row.reads, row.name));
+            .push((row.reads, row.name, row.copies));
     }
     found
         .into_iter()
@@ -79,12 +84,19 @@ pub fn alleles_of<'a>(rows: &[Row<'a>]) -> Vec<Carried<'a>> {
                         .sum();
                     let all = || wells.values().flatten();
                     let name = all()
-                        .min_by_key(|(reads, name)| (Reverse(*reads), *name))
-                        .map_or("", |(_, name)| *name);
+                        .min_by_key(|(reads, name, _)| (Reverse(*reads), *name))
+                        .map_or("", |(_, name, _)| *name);
+                    // The rows of one well say the same of an allele.
+                    let known: Vec<f64> = wells
+                        .values()
+                        .filter_map(|rows| rows.iter().find_map(|row| row.2))
+                        .collect();
                     let allele = Allele {
                         name,
-                        names: all().map(|(_, name)| *name).collect(),
+                        names: all().map(|(_, name, _)| *name).collect(),
                         reads,
+                        copies: (!known.is_empty())
+                            .then(|| known.iter().sum::<f64>() / known.len() as f64),
                     };
                     (allele, identity)
                 })
@@ -117,6 +129,7 @@ mod tests {
             name,
             identity,
             reads,
+            copies: None,
         }
     }
 
