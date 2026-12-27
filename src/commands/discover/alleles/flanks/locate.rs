@@ -693,6 +693,21 @@ mod tests {
         assert_eq!(near("AAAGATTAGAGATTACACCTTT"), []);
     }
 
+    /// A read can hold a gene twice, or a gene and one like it. The one with
+    /// fewer differences is reported, whether it comes first or last.
+    #[test]
+    fn of_two_places_far_apart_the_nearer_one_is_kept() {
+        let pattern = b"GATTACAGATTACACC";
+        // Three and two bases differ.
+        let (farther, nearer) = ("GATCACAGTTTACGCC", "GATCACAGATTACGCC");
+        let between = "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT";
+        for (first, second, at) in [(farther, nearer, 46), (nearer, farther, 0)] {
+            let text = format!("{first}{between}{second}");
+            let placed = place(pattern, text.as_bytes(), &[0, 46], 1, 3).unwrap();
+            assert_eq!((placed.start, placed.distance), (at, 2));
+        }
+    }
+
     #[test]
     fn laying_a_sequence_on_a_read_counts_what_hangs_over() {
         let fits = |diagonal: i64, most: usize| {

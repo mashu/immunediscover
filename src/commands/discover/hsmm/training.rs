@@ -262,28 +262,31 @@ impl Training {
             });
             training.examples.extend(examples);
         }
-        say_cut_short(&rows, lengths);
+        if let Some(cut) = cut_short(&rows, lengths) {
+            info!("{cut}");
+        }
         Ok(training)
     }
 }
 
-/// Say how many versions of the signals no end of a read should have cut.
-fn say_cut_short(rows: &[Seen], lengths: Signals) {
+/// What is said of known alleles with a version of their signals that is not
+/// learned from because the end of a read cuts it; `None` without one.
+fn cut_short(rows: &[Seen], lengths: Signals) -> Option<String> {
     let cut: BTreeSet<Version<'_>> = rows
         .iter()
         .filter(|row| !row.is_whole(lengths))
         .map(|row| (row.sequence.as_str(), &row.signals))
         .collect();
-    if !cut.is_empty() {
-        info!(
+    (!cut.is_empty()).then(|| {
+        format!(
             "{} not learned from: the end of a read cuts a signal short",
             numbered(
                 cut.len(),
                 "known D allele with a version of its signals is",
                 "known D alleles with a version of their signals are"
             )
-        );
-    }
+        )
+    })
 }
 
 #[cfg(test)]
@@ -348,6 +351,36 @@ mod tests {
                 (example.gene.as_str(), example.pre_heptamer.as_str(), weight)
             })
             .collect()
+    }
+
+    #[test]
+    fn versions_that_a_read_cuts_short_are_counted_and_none_is_not_said() {
+        let of = |heptamer: &str| Seen {
+            case: "D1".to_string(),
+            gene: "G1".to_string(),
+            well: "1".to_string(),
+            sequence: "AAAA".to_string(),
+            count: 50,
+            full_count: 50,
+            signals: [
+                "GGTTTTTGT",
+                "ACTGATCGATCA",
+                heptamer,
+                "CACAGTG",
+                "TTGACCGATGAC",
+                "ACAAAAACC",
+            ]
+            .map(str::to_string),
+        };
+        let heavy = Signals::of_most(&SpacerEvidence::default());
+        assert_eq!(cut_short(&[of(HEPTAMER)], heavy), None);
+        assert_eq!(cut_short(&[], heavy), None);
+        // The same version in two rows is one.
+        let said = cut_short(&[of(HEPTAMER), of("TGTG"), of("TGTG")], heavy).unwrap();
+        assert!(
+            said.starts_with("1 known D allele with a version of its signals is not learned from"),
+            "{said}"
+        );
     }
 
     #[test]

@@ -324,3 +324,52 @@ pub fn no_agreement_message(no_agreement: &[(String, usize)]) -> String {
         names(&listed),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The flanks of alleles: name in the search database, and source.
+    fn learned(subjects: &[(&str, Source)]) -> Flanks {
+        let subjects = subjects.iter().map(|&(name, source)| Subject {
+            name: name.to_string(),
+            allele: name[..name.len() - 3].to_string(),
+            prefix: "ACGT".to_string(),
+            suffix: "ACGT".to_string(),
+            reads: 30,
+            source,
+        });
+        Flanks {
+            subjects: subjects.collect(),
+            left_out: Vec::new(),
+            errors_of_others: Vec::new(),
+            no_agreement: Vec::new(),
+            two_ends: Vec::new(),
+            notes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn further_versions_are_counted_apart_from_the_alleles_and_none_is_not_said() {
+        let db = [
+            Allele::new("G1*01", "ACGTACGT"),
+            Allele::new("G1*02", "ACGTACGA"),
+        ];
+        let said = |subjects: &[(&str, Source)]| -> Vec<String> {
+            how_the_alleles_came_by_flanks(&db, &learned(subjects), 0)
+                .into_iter()
+                .map(|note| note.text)
+                .collect()
+        };
+        let one =
+            "Flanks: 1 of 2 alleles is in the reads unchanged and has the flanks the reads show";
+        assert_eq!(said(&[("G1*01.f1", Source::Reads)]), [one]);
+        assert_eq!(
+            said(&[("G1*01.f1", Source::Reads), ("G1*01.f2", Source::Reads)]),
+            [
+                one,
+                "  1 further version of the flanks is searched as well (other bases around the same allele in part of its reads)"
+            ]
+        );
+    }
+}

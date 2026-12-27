@@ -329,6 +329,12 @@ fn an_array_index_before_the_forward_index_is_asked_for_and_found() {
             said.contains("Array index counts"),
             "expected a chart of the top array indices, got: {said}"
         );
+        assert!(
+            said.contains(&format!("  1. {ARRAY_INDEX}  "))
+                && said.contains(" reads (80.0 %)")
+                && said.contains(" reads (10.0 %)"),
+            "{said}"
+        );
         // What was found is written beside the result: the array indices
         // of the reads (the one that stands a base too late is read as
         // another), the common one marked as used.
