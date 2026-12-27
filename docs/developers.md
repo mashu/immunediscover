@@ -631,7 +631,8 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       in a base or two can be the other one: a new allele of IGHD1-1 was
       reported as one of IGHD1-20, and `analyze genotype` then called the
       first homozygous and the second heterozygous, both wrongly.
-- **0.17.0**: one name for the donor in every table and every option.
+- **0.17.0**: one name for the donor in every table and every option,
+  and the faults that were left.
     - **Columns.** The tables called the donor `case` in some columns and
       `donor` in others; it is `donor` everywhere now, in the tables the
       program and the page write and in those they read, the index sheet
@@ -663,6 +664,28 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       a run are not used by a program built from other sources, so they
       are made anew. The page keeps what was entered in the form of a
       renamed option under its new name (`namedNow` in `keeping.js`).
+    - **The same files under other names.** A run whose files are
+      named otherwise is the same run: `./plate.fastq` is
+      `plate.fastq`, and a command line is compared by the files its
+      words name (`record::noting`). A result that is always written
+      compressed is named without `.gz` (`io::path::without_gz`), so
+      `exact.tsv` and `exact.tsv.gz` are one result with one record,
+      and a run under the other name finds it already there. Before,
+      it computed everything again, and the other record stayed
+      beside a result it might no longer describe.
+    - **Locks.** A lock says on its first line that it is a lock of
+      immunediscover. A file of the user's under the name of a lock is
+      left as it is, even when it holds nothing but the number of a
+      process that is gone; before, it was taken for a lock left
+      behind and removed. A lock that a killed run of an earlier
+      version left holds only a number, and has to be removed by hand
+      once: the message says so.
+    - **`serve` under a small limit of open files.** It answers as
+      many connections at once as its limit of open files leaves room
+      for (three files each). Under `ulimit -n 40`, twenty browsers
+      that send a file at once are all written, one after the other;
+      before, some were answered with an error because no file could
+      be opened.
 
 ## Building and testing
 
