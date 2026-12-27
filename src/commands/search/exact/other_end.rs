@@ -321,6 +321,47 @@ mod tests {
         );
     }
 
+    /// Where an allele has several versions of its neighbouring bases in a
+    /// donor, the one with most reads says where the gene ends, wherever it
+    /// stands in the table.
+    #[test]
+    fn a_few_reads_with_an_error_decide_nothing() {
+        let layout = Layout::of(GeneType::D, &FlankMode::all_rss(), 0);
+        let longer = format!("{BEFORE}C");
+        let mut rows = rows(
+            &layout,
+            &[
+                ("D1", "D6*01", BEFORE, D6, AFTER),
+                ("D1", "D6*01", &longer, D6, AFTER),
+            ],
+            &twelve(),
+        );
+        for (first, second, signals) in [(100, 5, 0), (5, 100, 1), (100, 100, 0)] {
+            (rows[0].full_count, rows[1].full_count) = (first, second);
+            let found = found(&rows, &layout, GeneType::D);
+            assert_eq!(found.len(), signals, "{first} and {second}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_read_that_ends_in_the_signal_tells_as_much_as_it_shows() {
+        let usual = "CACAGTG";
+        let none = BTreeSet::new();
+        // The first base of the signal is taken for the last of the allele.
+        // Three bases behind it show four of the signal, two are too few.
+        let inside = Some(Signal::FartherIn(1));
+        assert_eq!(elsewhere("GGTTTC", "ACAGTG", usual, &none), inside);
+        assert_eq!(elsewhere("GGTTTC", "ACA", usual, &none), inside);
+        assert_eq!(elsewhere("GGTTTC", "AC", usual, &none), None);
+        assert_eq!(elsewhere("GGTTCA", "CA", usual, &none), None);
+        // A signal of which four bases agree is known from other donors,
+        // and all its seven bases are held against theirs.
+        let shown = BTreeSet::from(["CACGGCA"]);
+        assert_eq!(elsewhere("GGTTTC", "ACGGCATTT", usual, &none), None);
+        assert_eq!(elsewhere("GGTTTC", "ACGGCATTT", usual, &shown), inside);
+        assert_eq!(elsewhere("GGTTTC", "ACGGCTTTT", usual, &shown), None);
+    }
+
     #[test]
     fn a_heptamer_that_changed_where_it_stands_is_no_sign() {
         let layout = Layout::of(GeneType::D, &FlankMode::all_rss(), 0);
