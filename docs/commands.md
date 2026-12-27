@@ -118,8 +118,11 @@ grep '\[4711\]' immunediscover.log
 ### A result that is already there
 
 A command that writes a result keeps a record of the run beside it:
-`exact.tsv.run.tsv` beside the result that was named `exact.tsv`. Run
-the same command again, and it computes nothing:
+`exact.tsv.run.tsv` beside the result that was named `exact.tsv`. A
+result that is always written compressed is named without `.gz`:
+`exact.tsv` and `exact.tsv.gz` are one result, written to
+`exact.tsv.gz`, with one record, `exact.tsv.run.tsv`, and the same files
+beside it. Run the same command again, and it computes nothing:
 
 ```
 $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
@@ -138,7 +141,9 @@ The result counts as already there when all of this holds:
   moved as a whole keeps its records);
 - the command and its settings are the same (`--log`, `--no-log`,
   `--no-plot` and `--color` are no settings: they leave the result as it
-  is);
+  is). A file is the same however it is named: `./demux.tsv.gz` and
+  `demux.tsv.gz` are one file, and `exact.tsv` and `exact.tsv.gz` one
+  result;
 - every file the command reads is in the record and holds the same bytes
   as then;
 - every file the command wrote is still there and holds the same bytes.
@@ -224,7 +229,8 @@ run writes over them, and no command takes a `.part` file for a result.
 Two runs that write the same result at once would write the same files.
 A run therefore holds the lock of every result it writes, for as long as
 it lasts: a small file beside the result, named after it with `.lock`
-added (`exact.tsv.gz.lock`), that holds the number of the process and is
+added (`exact.tsv.gz.lock`), whose first line says that it is a lock of
+immunediscover, whose second holds the number of the process, and which is
 locked by the operating system. A result given under the name of a link
 has its lock beside the file the link leads to. The lock is
 taken when the command has named its files, before anything is read,
@@ -243,8 +249,10 @@ a killed run leaves behind is locked by nobody, and the next run takes it
 over. This holds between users, containers and computers on a shared
 disk, as far as the disk passes locks on. On a file system that knows no
 locks at all the file alone is the lock: the one of a killed run is then
-to be removed by hand, as the message says. A file under the name of a lock that holds no number of
-a process is no lock; it is left as it is, and the run is refused.
+to be removed by hand, as the message says. A file under the name of a
+lock that does not begin with that first line is no lock, also when it
+holds nothing but a number (as the locks of versions before 0.17.0 did):
+it is left as it is, and the run is refused.
 
 #### Records of other runs
 

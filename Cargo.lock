@@ -396,6 +396,7 @@ dependencies = [
  "md-5",
  "memchr",
  "rayon",
+ "rustix",
  "serde_json",
  "tempfile",
  "thiserror",

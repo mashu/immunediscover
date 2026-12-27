@@ -1349,7 +1349,8 @@ stopped server left under such names is removed when the server starts
 again.
 
 A folder belongs to one server: the server holds a lock on it (the
-hidden file `.serve.lock`, with the number of its process) for as long
+hidden file `.serve.lock`, which says that it is a lock of
+immunediscover and holds the number of its process) for as long
 as it runs, and a second server started on the folder is refused before
 it touches anything, with the number of the process of the first. Stop
 that server first, or give the second another `--work-dir`. The lock of a
@@ -1366,14 +1367,18 @@ address of the page). The page on the web carries the same policy in
 its `index.html`, since a server of static files sends no such header;
 only the part about frames cannot be said there.
 
-The server answers 64 connections at once; a further one waits until
-one of them ends. A connection that sends nothing is closed after 30
+The server answers 64 connections at once, or fewer when it may hold
+few files open (`ulimit -n`): as many as leave every connection room
+for the three files it opens at most, beside 16 for the server itself.
+With `ulimit -n 40` that is 8. A further connection waits until one of
+them ends, so that no request fails for want of a file. A connection
+that sends nothing is closed after 30
 seconds, without an answer and without a line in the terminal: browsers
-open such connections ahead and close them unused. So 64 connections
-that say nothing keep a browser waiting for 30 seconds at most. When
+open such connections ahead and close them unused. So connections that
+say nothing keep a browser waiting for 30 seconds at most. When
 the computer allows the server
-no more open files, the server says so once in its terminal and tries
-again a quarter of a second later. It also prints there, for every
+no more open files all the same, the server says so once in its
+terminal and tries again a quarter of a second later. It also prints there, for every
 request it refused or could not carry out (other than one for a file
 that is not there), the request, the status and the reason.
 

@@ -129,6 +129,35 @@ pub fn shell_quoted(argument: &str) -> String {
     }
 }
 
+/// The arguments of a command line written with [`shell_quoted`], one
+/// after the other with a blank between them; `None` for a line that
+/// was not written so.
+pub fn shell_words(line: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut letters = line.chars();
+    while let Some(letter) = letters.next() {
+        match letter {
+            ' ' => words.extend(word.take()),
+            '\'' => {
+                let quoted = word.get_or_insert_with(String::new);
+                loop {
+                    match letters.next()? {
+                        '\'' => break,
+                        letter => quoted.push(letter),
+                    }
+                }
+            }
+            '\\' => word
+                .get_or_insert_with(String::new)
+                .push(letters.next().filter(|next| *next == '\'')?),
+            letter => word.get_or_insert_with(String::new).push(letter),
+        }
+    }
+    words.extend(word);
+    Some(words)
+}
+
 /// One line of the log; a message of several lines gives several.
 fn formatted(time: &str, process: u32, mark: Mark, text: &str) -> String {
     let mut lines = String::new();
@@ -381,6 +410,33 @@ mod tests {
         assert_eq!(shell_quoted(">="), "'>='");
         assert_eq!(shell_quoted("it's"), r"'it'\''s'");
         assert_eq!(shell_quoted(""), "''");
+    }
+
+    /// A command line written with `shell_quoted` gives back its words.
+    #[test]
+    fn a_written_command_line_gives_back_its_arguments() {
+        let arguments = [
+            "search",
+            "exact",
+            "plates/*.tsv.gz",
+            "it's",
+            "",
+            "-task blastn",
+            "'",
+            "a\\b",
+            "two\nlines",
+            "--min-ratio=0.1",
+        ];
+        let line = arguments
+            .iter()
+            .map(|argument| shell_quoted(argument))
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(shell_words(&line).unwrap(), arguments);
+        assert_eq!(shell_words("").unwrap(), Vec::<String>::new());
+        // Not written so: a quote that does not end, a lone backslash.
+        assert_eq!(shell_words("a 'b"), None);
+        assert_eq!(shell_words(r"a\b"), None);
     }
 
     /// A log that waits for its file, as [`start`] leaves it for a file

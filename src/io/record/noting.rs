@@ -284,44 +284,59 @@ impl Run {
             .any(|(named, written)| *named == place || *written == place)
     }
 
-    /// Note the result the command names `output` and writes to the
-    /// file `written`. With the first result the record beside it is
-    /// read, and when it stands for this very run the command stops with
-    /// [`Error::AlreadyDone`].
+    /// [`Run::names_result_as`] for a result that is named as it was
+    /// given.
+    #[cfg(test)]
     pub(super) fn names_result(&mut self, output: &Path, written: &Path) -> Result<()> {
-        let result = (place_of(output), place_of(written));
+        self.names_result_as(output, written, output)
+    }
+
+    /// Note the result the command was given as `output`, writes to the
+    /// file `written` and names `result`: its record is named after
+    /// `result`, and so is everything else beside it. With the first
+    /// result the record beside it is read, and when it stands for this
+    /// very run the command stops with [`Error::AlreadyDone`].
+    pub(super) fn names_result_as(
+        &mut self,
+        output: &Path,
+        written: &Path,
+        result: &Path,
+    ) -> Result<()> {
+        let named = (place_of(result), place_of(written));
         // A command may say twice what it writes: once is what counts.
-        if self.results.contains(&result) {
+        if self.results.contains(&named) {
             return Ok(());
         }
-        if self.is_result(output) || self.is_result(written) {
+        if self.is_result(output) || self.is_result(written) || self.is_result(result) {
             return Err(another_result(written));
         }
         // The name the command was given for its result is no name for
         // the log, whatever the file is called that is written, and no
         // file the command reads. What the command merely looked at
-        // under that name is no input (see `will_write`).
-        let named = &result.0;
-        if self.is_log(named) {
+        // under that name is no input (see `will_write`). The name of the
+        // result, where it is another, is neither: nothing is written
+        // under it.
+        let given = place_of(output);
+        if self.is_log(&given) {
             return Err(self.log_is_given(output));
         }
         if self
             .inputs
             .iter()
-            .any(|input| input.declared && input.place == *named)
+            .any(|input| input.declared && input.place == given)
         {
             return Err(also_an_input(output));
         }
-        self.inputs.retain(|input| input.place != *named);
+        self.inputs.retain(|input| input.place != given);
         self.will_write(written)?;
         // The record is kept beside the first result.
         let first = self.record.is_none();
-        let record = record_of(output);
+        let record = record_of(result);
         if first {
             self.keeps_record_at(&record)?;
         }
         self.lock_result(written)?;
-        self.results.push(result);
+        self.results.push(named);
         if !first {
             return Ok(());
         }
@@ -412,7 +427,7 @@ impl Run {
         if recorded.placing {
             return Some("it was stopped while it put its files in place".to_string());
         }
-        if recorded.command != self.command {
+        if !self.is_command_of(recorded) {
             return Some("the command or its settings are other ones".to_string());
         }
         if recorded.wrote.is_empty() {
@@ -455,6 +470,51 @@ impl Run {
                 Now::Changed => Some(format!("{name} has changed")),
                 Now::Gone => Some(format!("{name} is not there any more")),
             })
+    }
+
+    /// Whether the record is of this command with these settings. An
+    /// argument that names a file of this run is the same where the
+    /// record names that file otherwise: `./demux.tsv` and `demux.tsv`,
+    /// or, for a result that is written compressed, `demux.tsv` and
+    /// `demux.tsv.gz`. The record was written in this folder, so its
+    /// names lead where they led then.
+    pub(super) fn is_command_of(&self, recorded: &Recorded) -> bool {
+        if recorded.command == self.command {
+            return true;
+        }
+        let Some(theirs) = run_log::shell_words(&recorded.command) else {
+            return false;
+        };
+        theirs.len() == self.words.len()
+            && self
+                .words
+                .iter()
+                .zip(&theirs)
+                .all(|(ours, theirs)| ours == theirs || self.name_one_file(ours, theirs))
+    }
+
+    /// Whether the argument `ours` names a file this run reads or a
+    /// result it writes, and `theirs` names that file as well. The value
+    /// of an option is taken from `--option=value`.
+    fn name_one_file<'a>(&self, ours: &'a str, theirs: &'a str) -> bool {
+        let split = |word: &'a str| -> (&'a str, &'a str) {
+            match word.split_once('=') {
+                Some((option, value)) if option.starts_with('-') => (option, value),
+                _ => ("", word),
+            }
+        };
+        let ((option, ours), (their_option, theirs)) = (split(ours), split(theirs));
+        if option != their_option {
+            return false;
+        }
+        let [ours, theirs] = [ours, theirs].map(|name| place_of(Path::new(name)));
+        let read = self
+            .inputs
+            .iter()
+            .any(|input| input.declared && input.place == ours && input.place == theirs);
+        read || self.results.iter().any(|(named, written)| {
+            [named, written].contains(&&ours) && [named, written].contains(&&theirs)
+        })
     }
 
     /// Note that the run begins to write the result `name`: a file it

@@ -241,6 +241,26 @@ test('a run has removed only the files that were there when it began', () => {
   assert.deepEqual(leftBehind(fs).removed, ['old.tsv']);
 });
 
+test('the page takes the lock of a result by the rule of the program', async () => {
+  // The first line of every lock, as the program writes it (src/io/lock.rs).
+  const source = await readFile(new URL('../src/io/lock.rs', here), 'utf8');
+  const firstLine = /pub const FIRST_LINE: &str =\s*"([^"]+)";/.exec(source)[1];
+  const fasta = (name, bases) => new TextEncoder().encode(`>${name}\n${bases}\n`);
+  const files = new Map([['a.fasta', fasta('IGHV1-1*01', 'ACGT'.repeat(8))], ['b.fasta', fasta('IGHV1-2*01', 'ACGA'.repeat(8))]]);
+  const merge = ['--no-log', 'fasta', 'merge', 'a.fasta', 'b.fasta', 'merged.fasta'];
+  // A file of the user's under the name of the lock, with a number in it: left as it is, and the step refused.
+  const own = new Map([...files, ['merged.fasta.lock', new TextEncoder().encode('4711\n')]]);
+  const refused = await runAsPage(own, ...merge);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.messages, /merged\.fasta\.lock: while the result merged\.fasta is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover/);
+  assert.deepEqual([refused.removed, refused.files.map((file) => file.path)], [[], []]);
+  // A lock that a run of the page left behind is taken over.
+  const left = new Map([...files, ['merged.fasta.lock', new TextEncoder().encode(`${firstLine}\n1\n`)]]);
+  const taken = await runAsPage(left, ...merge);
+  assert.equal(taken.code, 0, taken.messages);
+  assert.deepEqual(taken.removed, ['merged.fasta.lock']);
+});
+
 test('a step that is run a second time computes nothing', async () => {
   const example = await exampleFiles();
   let files = new Map([...example.files].map(([path, file]) => [path, file.bytes()]));
