@@ -4,7 +4,7 @@
 use super::beside::shown_at;
 use crate::commands::search::{not_looked_for, some_of};
 use crate::error::{Error, Result};
-use crate::logging::with_thousands;
+use crate::logging::{counted, with_thousands};
 use crate::seq::looked_for::LookedFor;
 use crate::seq::{Allele, GeneType};
 
@@ -95,21 +95,19 @@ impl Searched {
     /// recombination signal says that the gene ends where the shorter
     /// one does ([`shown_at`]).
     pub(super) fn in_read(&self, read: &str) -> impl Iterator<Item = Place> + '_ {
-        self.shown_in(read).0.into_iter()
+        self.shown_in(read).places.into_iter()
     }
 
-    /// The alleles a read shows ([`Searched::in_read`]), and the pairs of
-    /// alleles `(counted, not counted)` that overlap at a place of the
-    /// read, neither inside the other: the read is one molecule there and
-    /// counts for the longer of the two.
-    pub(super) fn shown_in(&self, read: &str) -> (Vec<Place>, Vec<Overlap>) {
+    /// The alleles a read shows ([`Searched::in_read`]), and those that lie
+    /// in it and are not counted.
+    pub(super) fn shown_in(&self, read: &str) -> InRead {
         let found = self
             .looked_for
             .patterns()
             .occurrences_shown(read.as_bytes(), |place| shown_at(read, place, self.gene));
         // A sequence is counted for the first allele that has it.
         let allele = |sequence: usize| self.looked_for.first_of(sequence);
-        let shown = found
+        let places = found
             .occurrences
             .into_iter()
             .filter_map(|hit| Some((allele(hit.pattern)?, hit.start, hit.end)))
@@ -119,8 +117,30 @@ impl Searched {
             .into_iter()
             .filter_map(|(counted, not)| Some((allele(counted)?, allele(not)?)))
             .collect();
-        (shown, overlapped)
+        let by_chance = found.not_shown.into_iter().filter_map(allele).collect();
+        InRead {
+            places,
+            overlapped,
+            by_chance,
+        }
     }
+}
+
+/// What is said of alleles that lie in reads where no gene is: `alleles`
+/// with the number of reads.
+pub(super) fn by_chance_message(db: &[Allele], alleles: &[(usize, usize)]) -> String {
+    format!(
+        "Not counted where they stand without a recombination signal on either side, as so few bases lie in a read by chance: {}",
+        some_of(alleles.iter().map(|&(allele, reads)| {
+            let allele = &db[allele];
+            format!(
+                "{} ({} bases, in {})",
+                allele.name,
+                allele.sequence.len(),
+                counted(reads, "read", "reads")
+            )
+        }))
+    )
 }
 
 /// What is said of reads that hold two alleles overlapping at one place:
@@ -159,6 +179,18 @@ pub(super) type Place = (usize, usize, usize);
 /// Two alleles that overlap at a place of a read, neither inside the
 /// other: `(counted, not counted)`.
 pub(super) type Overlap = (usize, usize);
+
+/// The alleles that lie in a read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct InRead {
+    /// Those it shows.
+    pub(super) places: Vec<Place>,
+    /// The pairs that overlap: the read is one molecule there and counts
+    /// for the longer of the two.
+    pub(super) overlapped: Vec<Overlap>,
+    /// Those that lie only where no gene is ([`super::beside`]).
+    pub(super) by_chance: Vec<usize>,
+}
 
 #[cfg(test)]
 mod tests {

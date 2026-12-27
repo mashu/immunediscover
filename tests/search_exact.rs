@@ -1898,3 +1898,54 @@ fn every_human_gene_is_found_in_its_own_surroundings_and_with_its_own_ends() {
         );
     }
 }
+
+/// The human genome has the eight bases of TRDD1*03 before the gene TRDD1
+/// as well, where every donor has them.
+#[test]
+fn a_d_gene_of_eight_bases_is_not_counted_where_the_bases_stand_by_chance() {
+    let genes = human_genes();
+    let [_, before, first, after] = (genes["TRDD"].iter())
+        .find(|gene| gene[0] == "TRDD1")
+        .unwrap();
+    let third = "GATATAGT";
+    assert!(before.contains(third) && first != third);
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    std::fs::write(
+        at.join("d.fasta"),
+        format!(">TRDD1*01\n{first}\n>TRDD1*03\n{third}\n"),
+    )
+    .unwrap();
+    let search = |allele: &str| {
+        let read = format!("{before}{allele}{after}");
+        write_reads_without_errors(&at.join("reads.tsv"), &copies_in_d1(&read, 10));
+        let said = quiet(
+            at,
+            &[
+                "search",
+                "exact",
+                "reads.tsv",
+                "d.fasta",
+                "found.tsv",
+                "-g",
+                "D",
+            ],
+        );
+        let found = rows_of(&table(at.join("found.tsv.gz")));
+        let found: Vec<(String, String)> = (found.iter())
+            .map(|row| (row["allele_name"].clone(), row["pre_heptamer"].clone()))
+            .collect();
+        (found, said)
+    };
+    let heptamer = &before[before.len() - 7..];
+    let (found, said) = search(first);
+    assert_eq!(found, [("TRDD1*01".to_string(), heptamer.to_string())]);
+    assert!(
+        said.contains("as so few bases lie in a read by chance: TRDD1*03 (8 bases, in 10 reads)"),
+        "{said}"
+    );
+    // A donor who has it: counted beside its own signal, and nothing said.
+    let (found, said) = search(third);
+    assert_eq!(found, [("TRDD1*03".to_string(), heptamer.to_string())]);
+    assert!(!said.contains("by chance"), "{said}");
+}

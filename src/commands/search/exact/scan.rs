@@ -10,7 +10,7 @@ use super::border::Room;
 use super::flanks::{FlankMode, Layout};
 use super::genes::{known_of_genes, Known};
 use super::rows::{Shown, Version};
-use super::searched::{overlap_message, Overlap, Searched};
+use super::searched::{self, by_chance_message, overlap_message, Overlap, Searched};
 use super::signal::{SpacerEvidence, SpacerRule};
 use crate::columns::counts::groups_of;
 use crate::columns::flank_versions::{self, Counted};
@@ -89,9 +89,9 @@ enum InRead {
     /// It holds a letter that is neither a base nor an N, at this place,
     /// and cannot be compared.
     LeftOut(usize, char),
-    /// The matches of the read, and the pairs of alleles that overlap in
-    /// it ([`Searched::shown_in`]).
-    Shown(Vec<Hit>, Vec<Overlap>),
+    /// The matches of the read, and the alleles that lie in it and are not
+    /// counted ([`Searched::shown_in`]).
+    Shown(Vec<Hit>, searched::InRead),
 }
 
 /// What one read shows of an allele, by name.
@@ -182,6 +182,8 @@ struct Gathered {
     /// Reads that hold two alleles overlapping at a place, and the pairs.
     overlap_reads: usize,
     overlaps: BTreeMap<Overlap, usize>,
+    /// Reads in which an allele lies only where no gene is.
+    by_chance: BTreeMap<usize, usize>,
     left_out: LeftOut,
 }
 
@@ -194,22 +196,26 @@ impl Gathered {
             border: Vec::new(),
             overlap_reads: 0,
             overlaps: BTreeMap::new(),
+            by_chance: BTreeMap::new(),
             left_out: LeftOut::default(),
         }
     }
 
     /// Take what the read `read` gives.
     fn take(&mut self, table: &Reads, db: &[Allele], read: usize, in_read: InRead) {
-        let (hits, overlapped) = match in_read {
+        let (hits, not_counted) = match in_read {
             InRead::LeftOut(place, letter) => {
                 self.left_out.add(read, place, letter);
                 return;
             }
-            InRead::Shown(hits, overlapped) => (hits, overlapped),
+            InRead::Shown(hits, not_counted) => (hits, not_counted),
         };
-        self.overlap_reads += usize::from(!overlapped.is_empty());
-        for pair in overlapped {
+        self.overlap_reads += usize::from(!not_counted.overlapped.is_empty());
+        for pair in not_counted.overlapped {
             *self.overlaps.entry(pair).or_insert(0) += 1;
+        }
+        for allele in not_counted.by_chance {
+            *self.by_chance.entry(allele).or_insert(0) += 1;
         }
         for hit in hits {
             if let Some(accepted) = hit.border_verdict {
@@ -244,9 +250,9 @@ impl Gathered {
         accepted
     }
 
-    /// Say what could not be counted as it is: reads left out, and reads
-    /// in which alleles overlap.
-    fn warn(&self, db: &[Allele], reads: usize) {
+    /// Say what could not be counted as it is: reads left out, reads in
+    /// which alleles overlap, and alleles that lie where no gene is.
+    fn say(&self, db: &[Allele], reads: usize) {
         if let Some(message) = self.left_out.message(reads) {
             warn!("{message}");
         }
@@ -254,6 +260,14 @@ impl Gathered {
             let pairs: Vec<(Overlap, usize)> =
                 self.overlaps.iter().map(|(pair, n)| (*pair, *n)).collect();
             warn!("{}", overlap_message(db, self.overlap_reads, &pairs));
+        }
+        if !self.by_chance.is_empty() {
+            let alleles: Vec<(usize, usize)> = self
+                .by_chance
+                .iter()
+                .map(|(allele, n)| (*allele, *n))
+                .collect();
+            info!("{}", by_chance_message(db, &alleles));
         }
     }
 }
@@ -333,8 +347,8 @@ fn hits_in_read(
     if let Some((place, letter)) = other_letter(read) {
         return InRead::LeftOut(place, letter);
     }
-    let (shown, overlapped) = searched.shown_in(read);
-    let hits = shown
+    let mut in_read = searched.shown_in(read);
+    let hits = std::mem::take(&mut in_read.places)
         .into_iter()
         .map(|(allele, start, end)| {
             let sides = known.sides(gene_of(&db[allele].name));
@@ -349,7 +363,7 @@ fn hits_in_read(
             }
         })
         .collect();
-    InRead::Shown(hits, overlapped)
+    InRead::Shown(hits, in_read)
 }
 
 /// Find the alleles every read shows: each allele where it lies first,
@@ -375,7 +389,7 @@ pub fn scan(
         }
         Ok(())
     })?;
-    gathered.warn(db, table.len());
+    gathered.say(db, table.len());
     let Gathered {
         collapser,
         unfiltered,

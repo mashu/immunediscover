@@ -23,8 +23,9 @@ pub(super) struct ReadsOfRun<'a> {
 
 /// The first read of the run that is given to a donor under `name`, the
 /// name of its pair if it was merged ([`name_of_pair`]): the place of its
-/// file among `files` and its number in that file (from 1). The files are read again from their start, which is only done
-/// when a name seems to be met a second time.
+/// file among `files` and its number in that file (from 1). The files are
+/// read again from their start, which is only done when a name seems to be
+/// met a second time.
 fn first_given_as(
     name: &str,
     files: &[ReadsOfRun<'_>],
@@ -94,8 +95,9 @@ pub(super) struct AssignedRead<'a> {
 /// Give every read of file `place` of `files` to the donor whose pair
 /// of indices it carries, in the order of the file. A read that carries
 /// it from its other end is turned round, so that all reads of the table
-/// lie one way. The reads given to a donor go to `given`, those without a pair of indices to their
-/// file. Nothing of the reads is kept. Returns what became of the reads.
+/// lie one way. The reads given to a donor go to `given`, those without a
+/// pair of indices to their file. Nothing of the reads is kept. Returns
+/// what became of the reads.
 pub(super) fn demultiplex(
     files: &[ReadsOfRun<'_>],
     place: usize,

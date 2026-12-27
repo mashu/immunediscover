@@ -48,6 +48,8 @@ import genomic_plate as made
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 KIARVA = ROOT / "web" / "db" / "kiarva"
+# Not TRGJ: its genes 1 and 2 share an allele (TRGJ1*02 and TRGJ2*01 are one
+# sequence), so no read tells whose it is.
 KINDS = [
     "IGHV", "IGHD", "IGHJ", "IGKV", "IGKJ", "IGLV", "IGLJ", "TRAV", "TRAJ",
     "TRBV", "TRBD", "TRBJ", "TRDV", "TRDD", "TRDJ", "TRGV"]
@@ -257,10 +259,14 @@ class Plate:
 
     def holds_one_allele(self, donor, copy, bases):
         """A read that was not joined from two holds one allele of its
-        donor, and at most others that are a part of that one."""
+        donor, and at most others that are a part of that one. A gene of
+        eight bases (TRDD1) can lie elsewhere in the read by chance."""
+        start = bases.find(copy.bases)
+        gene = range(start, start + len(copy.bases))
         for alleles in self.carried[donor].values():
             for other in alleles:
-                if other in bases and other not in copy.bases:
+                at = bases.find(other, max(0, gene.start - len(other) + 1), gene.stop + len(other) - 1)
+                if at >= 0 and other not in copy.bases:
                     # A base more at an edge can make a longer allele of
                     # the gene and what stands beside it.
                     assert copy.bases in other, f"two alleles in one read of {donor}: {copy.gene.name}"

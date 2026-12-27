@@ -15,7 +15,10 @@
 //! next to the gene, `CAC`, and nearly every gene has them. So where two
 //! alleles end at different places beside a signal, and the heptamer
 //! stands at the end of the shorter one and not at that of the longer
-//! one, the read shows the shorter one.
+//! one, the read shows the shorter one ([`ends_at_inner`]).
+//!
+//! It also tells a gene of a few bases from the same bases elsewhere
+//! ([`lies_there_by_chance`]).
 
 use super::flanks::{Side, HEPTAMER_BASES};
 use super::signal::{HEPTAMER_AFTER, HEPTAMER_BEFORE};
@@ -26,15 +29,11 @@ use crate::seq::GeneType;
 
 /// Bases of the heptamer next to the gene that recombination needs.
 pub(super) const NEEDED: usize = 3;
-/// Bases of the seven that agree with the usual heptamer where there is
-/// one, those that are needed among them. Chosen: a heptamer differs from
-/// the usual one in one or two bases at most in all but a few genes, and
-/// seven bases taken by chance are taken for one once in 250 times.
-pub(super) const AGREEING: usize = 5;
 
-/// Whether the needed bases of a heptamer stand next to the end `at` of a
-/// gene, and whether the whole looks like one.
-fn heptamer(read: &str, side: Side, at: usize) -> (bool, bool) {
+/// How much of a heptamer stands next to the end `at` of a gene: whether
+/// the needed bases do, and how many of the seven agree with the usual
+/// one. `None` at the border of a read, where there is no telling.
+fn heptamer(read: &str, side: Side, at: usize) -> Option<(bool, usize)> {
     let (there, usual, needed) = match side {
         Side::After => (
             after(read, at, 0, HEPTAMER_BASES),
@@ -47,26 +46,43 @@ fn heptamer(read: &str, side: Side, at: usize) -> (bool, bool) {
             HEPTAMER_BASES - NEEDED..HEPTAMER_BASES,
         ),
     };
-    // At the border of a read there is no telling.
     if there.len() < HEPTAMER_BASES {
-        return (false, false);
+        return None;
     }
-    let has_needed = there.get(needed.clone()) == usual.get(needed);
     let agreeing = there
         .bytes()
         .zip(usual.bytes())
         .filter(|&(a, b)| agree(a, b))
         .count();
-    (has_needed, has_needed && agreeing >= AGREEING)
+    Some((there.get(needed.clone()) == usual.get(needed), agreeing))
+}
+
+/// Whether the signal on a side says that the gene ends at `inner` and not
+/// at `outer`: the needed bases stand next to the one and not to the
+/// other, and more of the seven agree there.
+///
+/// Held against the ends of all 331 human genes and alleles of them that
+/// are one to six bases longer or shorter, this never takes the shorter
+/// allele for a longer one that is there, and misses 45 of 2,365 that end
+/// earlier. (To ask for five bases that agree, whatever stands at the
+/// other end, misses 107: IGHD5-24 has `GGCCGTG`, of which four do.)
+fn ends_at_inner(read: &str, side: Side, inner: usize, outer: usize) -> bool {
+    let ends = (heptamer(read, side, inner), heptamer(read, side, outer));
+    match ends {
+        (Some((true, of_inner)), Some((false, of_outer))) => of_inner > of_outer,
+        // The read ends inside the heptamer of the longer one.
+        _ => false,
+    }
 }
 
 /// The number of the occurrence that a read shows at a place, of a gene of
-/// the type `gene`. The occurrences are those of one place of the read:
-/// the one that holds the others first, and of those that begin together
-/// the longest first.
-pub(super) fn shown_at(read: &str, place: &[Occurrence], gene: GeneType) -> usize {
+/// the type `gene`; `None` where nothing but chance put it there
+/// ([`lies_there_by_chance`]). The occurrences are those of one place of
+/// the read: the one that holds the others first, and of those that begin
+/// together the longest first.
+pub(super) fn shown_at(read: &str, place: &[Occurrence], gene: GeneType) -> Option<usize> {
     let [outer, inside @ ..] = place else {
-        return 0;
+        return None;
     };
     let with_signal = Side::with_signal(gene);
     let end = |occurrence: &Occurrence, side: Side| match side {
@@ -83,17 +99,38 @@ pub(super) fn shown_at(read: &str, place: &[Occurrence], gene: GeneType) -> usiz
         apart.peek().is_some()
             && apart.all(|side| {
                 with_signal.contains(&side)
-                    && !heptamer(read, side, end(outer, side)).0
-                    && heptamer(read, side, end(inner, side)).1
+                    && ends_at_inner(read, side, end(inner, side), end(outer, side))
             })
     };
     // Of several the longest, and of equally long ones the first.
-    inside
+    let shown = inside
         .iter()
         .enumerate()
         .filter(|(_, inner)| fits_better(inner))
         .max_by_key(|&(number, inner)| (inner.len(), std::cmp::Reverse(number)))
-        .map_or(0, |(number, _)| number + 1)
+        .map_or(0, |(number, _)| number + 1);
+    (!lies_there_by_chance(read, &place[shown], gene)).then_some(shown)
+}
+
+/// Bases of an allele from which on it lies in a read as a gene, and not by
+/// chance. The genes of a locus and what stands beside them are some
+/// 10,000 bases, and a database has some ten alleles as short as this: one
+/// of 8 bases lies there once or twice by chance, one of 12 in fewer than
+/// one locus of a hundred.
+const NOT_BY_CHANCE: usize = 12;
+
+/// Whether an allele lies at a place that is no gene. A D gene can have so
+/// few bases that they stand elsewhere too: 28 bases before the gene TRDD1
+/// the human genome has `GATATAGT`, which is the allele TRDD1*03, and every
+/// donor would have it. A gene with a signal on both sides has the needed
+/// bases of a heptamer next to it on one of them at least, also when the
+/// donor's own allele ends at another base on the other.
+fn lies_there_by_chance(read: &str, occurrence: &Occurrence, gene: GeneType) -> bool {
+    let no_signal = |side: Side, at: usize| matches!(heptamer(read, side, at), Some((false, _)));
+    Side::with_signal(gene) == Side::BOTH
+        && occurrence.len() < NOT_BY_CHANCE
+        && no_signal(Side::Before, occurrence.start)
+        && no_signal(Side::After, occurrence.end)
 }
 
 #[cfg(test)]
@@ -122,6 +159,8 @@ mod tests {
         assert_eq!(v("TTTGTGCGAGAGACACACAGTGTTT"), [1]);
         // A heptamer that differs in two of its last four bases is one.
         assert_eq!(v("TTTGTGCGAGAGACACTATGTTT"), [0]);
+        // Six bases agree, but not the three that are needed.
+        assert_eq!(v("TTTGTGCGAGAGACATAGTGTTT"), [1]);
         // Without a heptamer at either end, the longer one.
         assert_eq!(v("TTTGTGCGAGAGACATTTTTTTT"), [1]);
         // The read ends inside the heptamer: no telling.
@@ -141,6 +180,119 @@ mod tests {
         let d = |read: &str| shown(&alleles, read, GeneType::D);
         assert_eq!(d("CACGGTGGGTACAACTGGAACGACCACCGTGAGA"), [0]);
         assert_eq!(d("CACGGTGGGTACAACTGGAACGACACCGTGAGA"), [1]);
+    }
+
+    #[test]
+    fn a_heptamer_that_is_unlike_the_usual_one_still_tells() {
+        // IGHD5-24 behind GGCCGTG, of which four bases are the usual ones,
+        // and an allele with a G more at its beginning.
+        let alleles = ["GTAGAGATGGCTACAATTAC", "GGTAGAGATGGCTACAATTAC"];
+        let d = |read: &str| shown(&alleles, read, GeneType::D);
+        assert_eq!(d("GGGTGCCAGGCCGTGGTAGAGATGGCTACAATTACCACAGTG"), [0]);
+        assert_eq!(d("GGGTGCCAGGCCGTGGGTAGAGATGGCTACAATTACCACAGTG"), [1]);
+    }
+
+    #[test]
+    fn a_short_d_gene_counts_only_where_a_signal_stands_beside_it() {
+        // TRDD1 with what stands before it in the genome. There, 28 bases
+        // before the gene, stands GATATAGT, the allele *03.
+        let before = "CTCCATGTTCAAATAGATATAGTATTTTTTCACAGTAAATTCCCCAAAGTG";
+        let (first, third) = ("GAAATAGT", "GATATAGT");
+        let read = |allele: &str| format!("{before}{allele}CACTCAAACGAATAC");
+        let found = |alleles: &[&str], read: &str| {
+            let shown = PatternSet::new(alleles)
+                .unwrap()
+                .occurrences_shown(read.as_bytes(), |place| shown_at(read, place, GeneType::D));
+            let at: Vec<(usize, usize)> = (shown.occurrences.iter())
+                .map(|occurrence| (occurrence.pattern, occurrence.start))
+                .collect();
+            (at, shown.not_shown)
+        };
+        let both = [first, third];
+        assert_eq!(
+            found(&both, &read(first)),
+            (vec![(0, before.len())], vec![1])
+        );
+        // A donor who has it: counted where the gene is, and not before.
+        assert_eq!(
+            found(&both, &read(third)),
+            (vec![(1, before.len())], vec![])
+        );
+        // One side is enough: this donor's allele has a base more.
+        let longer = format!("{before}{first}GCACTCAAACGAATAC");
+        assert_eq!(found(&both, &longer).0, [(0, before.len())]);
+        // At the border of the read there is no telling.
+        assert_eq!(found(&both, "GTGATATAGTATTTTTTCAC").0, [(1, 2)]);
+        // An allele of twelve bases does not lie anywhere by chance.
+        let long = ["GATATAGTATTT"];
+        assert_eq!(found(&long, &read(first)).0, [(0, 15)]);
+    }
+
+    /// Every end of a human gene beside a signal, as it stands in the
+    /// reference genome, against alleles that end up to six bases before
+    /// or behind it.
+    #[test]
+    fn the_ends_of_all_human_genes_are_told_and_never_taken_for_shorter_ones() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("scripts/data/genes-GRCh38.tsv.gz");
+        let genes = crate::io::tsv::read_tsv(&path).unwrap();
+        let column = |name: &str| genes.written(name).unwrap();
+        let (segments, sequences) = (column("segment"), column("sequence"));
+        let (befores, afters) = (column("before"), column("after"));
+        let (mut ends, mut shorter, mut missed) = (0, 0, 0);
+        for (row, bases) in sequences.iter().enumerate() {
+            let gene: GeneType = segments[row].parse().unwrap();
+            for &side in Side::with_signal(gene) {
+                ends += 1;
+                for apart in 1..=6 {
+                    // Bases of the signal that belong to a longer allele,
+                    // and those that a shorter one lacks.
+                    let (more, less) = match side {
+                        Side::After => (&afters[row][..apart], bases.len() - apart),
+                        Side::Before => {
+                            let before = &befores[row];
+                            (&before[before.len() - apart..], apart)
+                        }
+                    };
+                    // What a read of the allele `bases` shows, of two that
+                    // end at `apart` bases from each other.
+                    let read = |bases: &str| format!("{}{bases}{}", befores[row], afters[row]);
+                    let start = befores[row].len();
+                    let shows_inner = |bases: &str, inner: i64, outer: i64| {
+                        let at = |out: i64| match side {
+                            Side::After => (start + bases.len()).strict_add_signed(out as isize),
+                            Side::Before => start.strict_add_signed(-out as isize),
+                        };
+                        ends_at_inner(&read(bases), side, at(inner), at(outer))
+                    };
+                    let apart = apart as i64;
+                    // The gene, with a longer and with a shorter allele known.
+                    shorter += 1;
+                    missed += usize::from(!shows_inner(bases, 0, apart));
+                    assert!(!shows_inner(bases, -apart, 0), "row {row}, {apart}");
+                    // The longer allele itself.
+                    let longer = match side {
+                        Side::After => format!("{bases}{more}"),
+                        Side::Before => format!("{more}{bases}"),
+                    };
+                    assert!(!shows_inner(&longer, -apart, 0), "row {row}, {apart}");
+                    // The shorter allele, where the signal begins with what
+                    // it lacks, so that the gene can be read there too.
+                    let (kept, lost) = match side {
+                        Side::After => bases.split_at(less),
+                        Side::Before => {
+                            let (lost, kept) = bases.split_at(less);
+                            (kept, lost)
+                        }
+                    };
+                    if more == lost {
+                        shorter += 1;
+                        missed += usize::from(!shows_inner(kept, 0, apart));
+                    }
+                }
+            }
+        }
+        assert_eq!((ends, shorter, missed), (361, 2365, 45));
     }
 
     #[test]

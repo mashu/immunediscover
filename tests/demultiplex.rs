@@ -102,24 +102,49 @@ fn two_reads_given_to_donors_under_one_name_are_refused_and_no_table_is_left() {
     );
     assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
 
-    // Two reads of one name in one file.
+    // Two reads of one name in one file, the first or the second read of
+    // it, and one that lies the other way.
+    let turned = reverse_complement(&of_d3(INSERT));
+    for (repeated, first) in [("r1", 1), ("r2", 2), ("r3", 3)] {
+        write(
+            at,
+            "twice.fastq",
+            fastq(&[
+                ("r1", of_d1(INSERT)),
+                ("r2", of_d3(INSERT)),
+                ("r3", turned.clone()),
+                (repeated, of_d3(INSERT)),
+            ]),
+        );
+        let arguments = demultiplex("twice.fastq", &[]);
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        let said = refused_with(1, at, &arguments);
+        assert!(
+            said.contains(&format!(
+                "twice.fastq: read 4 has the name {repeated}, and so has read {first} of this file."
+            )),
+            "{said}"
+        );
+        assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
+    }
+    // And one that a read of the second of three files has.
+    let last = fastq(&[("own", of_d1(INSERT)), ("read4", of_d1(INSERT))]);
+    write(at, "library3.fastq", last);
     write(
         at,
-        "twice.fastq",
-        fastq(&[
-            ("r1", of_d1(INSERT)),
-            ("r2", of_d3(INSERT)),
-            ("r1", of_d3(INSERT)),
-        ]),
+        "library2.fastq",
+        fastq(&[("other", of_d1(INSERT)), ("read4", of_d3(INSERT))]),
     );
-    let arguments = demultiplex("twice.fastq", &[]);
+    let more = ["--more-reads", "library2.fastq", "library3.fastq"];
+    let arguments = demultiplex("library1.fastq", &more);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let said = refused_with(1, at, &arguments);
     assert!(
-        said.contains("twice.fastq: read 3 has the name r1, and so has read 1 of this file."),
+        said.contains(
+            "library3.fastq: read 2 has the name read4, and so has read 2 of library2.fastq."
+        ),
         "{said}"
     );
-    assert_eq!(files_starting(at, "demux.tsv"), BTreeSet::new());
 
     // The second library under names of its own. Its read3 and read4
     // share their names with reads of the first library that are not in

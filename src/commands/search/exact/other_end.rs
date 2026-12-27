@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::beside::{AGREEING, NEEDED};
+use super::beside::NEEDED;
 use super::flanks::{Layout, Side, HEPTAMER_BASES};
 use super::rows::CountRow;
 use super::signal::{HEPTAMER_AFTER, HEPTAMER_BEFORE};
@@ -29,6 +29,11 @@ use crate::seq::GeneType;
 /// Chosen: the more places are looked at, the more often a heptamer lies
 /// at one of them by chance.
 const BASES_APART: usize = 6;
+/// Bases of the seven that agree with the usual heptamer where there is one
+/// that no other donor shows, those that are needed among them. Chosen: 346
+/// of the 361 heptamers beside human genes have as many, and seven bases
+/// taken by chance are taken for one once in 250 times.
+const AGREEING: usize = 5;
 /// Bases of a heptamer that must be seen, where not all of it is reported.
 const SEEN: usize = 4;
 

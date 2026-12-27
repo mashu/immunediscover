@@ -526,9 +526,9 @@ one of the two `G` gives reads with `CACGGTG` and `GTACAAC`, and the last
 read there as well, but what stands before it is then no heptamer
 (`CCACGGT`). The shorter allele is counted when, at every end where the
 two differ and a gene of this type has a signal, the three bases of the
-heptamer that recombination needs, and five of its seven in all, stand
-right beside the shorter one, and those three do not stand beside the
-longer one. The same holds for two
+heptamer that recombination needs stand right beside the shorter one and
+not beside the longer one, and more of the seven agree with the usual
+heptamer there. The same holds for two
 entries that overlap at a place of the read, neither inside the other:
 they are parts of one sequence that were cut at different ends, and a
 read that holds both cannot tell which of them it is. It is counted
@@ -552,6 +552,14 @@ add it to the database, also when a single donor has it (`table to-fasta`
 without `--min-cases 2`), and search again. Of the 361 signals beside the
 genes of the seven human loci in the reference genome (GRCh38) none gives
 this warning.
+
+**A D gene of a few bases.** So few bases stand elsewhere in a locus by
+chance. The human genome has `GATATAGT` 28 bases before the gene TRDD1, and
+that is the allele TRDD1*03: every donor whose reads reach so far would have
+it. An allele of fewer than 12 bases is therefore counted only where the
+three needed bases of a heptamer stand next to it on one side at least; the
+command says which alleles were found elsewhere, and in how many reads. This
+holds for D genes, which have a signal on both sides.
 
 An allele that holds an `N` (a base that is not known) cannot lie
 unchanged in a read and is not looked for; the command names those too.
