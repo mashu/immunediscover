@@ -23,7 +23,10 @@ A line per plate:
     found        alleles of a donor that were found, of those with reads
                  enough (20 or more without an error)
     new          the same for alleles that the database lacks
-    false        sequences reported for a donor who does not have them
+    false        sequences reported for a donor who does not have them, in the
+                 table of `discover alleles` or that of `search exact`. Those
+                 in the first that no second donor has do not get into the
+                 database (--min-cases 2)
     genotypes    right, undecided (too few reads to say) and wrong
 
 The database of the heavy chain is KIARVA (web/db/kiarva); that of the other

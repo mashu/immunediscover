@@ -494,8 +494,8 @@ species can have them.
 **How much hangs on them.** Each number was moved well away from its
 preset, on made-up plates of 48 donors with 1,500 reads each, for V genes
 (IGHV, IGKV, TRAV, TRGV), D genes (IGHD, TRBD, TRDD) and J genes (IGHJ,
-TRBJ, TRAJ). What counts is the result of the whole way to the genotypes,
-with new alleles that two donors or more have:
+TRBJ, TRAJ). Held against what the donors have were the alleles in the
+tables, known and new, and the genotypes:
 
 | Option | Tried | What changed |
 |---|---|---|
@@ -509,13 +509,17 @@ with new alleles that two donors or more have:
 So on a plate that worked, no preset stands on an edge. On one that did not
 (24 donors, 40 molecules of a gene to begin with, twice the copying errors,
 one read in 20 a chimera, alleles copied very unequally) `--min-ratio` of
-the V genes decides how many false alleles two donors or more seem to
-share, and no true one was lost at any of these values:
+the V genes decides how many errors get into the table. No new allele with
+20 reads or more was lost at any of these values:
 
 | `--min-ratio` | 0.01 | 0.035 (`-g V`) | 0.05 | 0.1 | 0.2 |
 |---|---|---|---|---|---|
-| False new alleles: IGHV, two plates | 22, 6 | 4, 1 | 1, 1 | 0, 0 | 0, 0 |
-| False new alleles: TRAV, two plates | 29, 19 | 5, 2 | 2, 1 | 0, 1 | 0, 0 |
+| False rows in the table: IGHV, two plates | 22, 6 | 4, 1 | 1, 1 | 0, 0 | 0, 0 |
+| False rows in the table: TRAV, two plates | 29, 19 | 5, 2 | 2, 1 | 0, 1 | 0, 0 |
+| False sequences that two donors have (`table to-fasta --min-cases 2`), all four plates | 8 of 56 | 1 of 49 | 0 of 48 | 0 of 48 | 0 of 48 |
+
+The column `evidence` was below 1 in all 12 false rows of the preset, and in
+10 of the 281 rows of true new alleles.
 
 The preset is lower than these plates call for. It was set to find alleles
 known to be in real donors, and a made-up plate is no proof against that:
