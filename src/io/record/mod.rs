@@ -325,11 +325,12 @@ pub fn is_result(path: &Path) -> bool {
     run().as_ref().is_some_and(|run| run.is_result(path))
 }
 
-/// Note the result the command names `output` and writes to the file
-/// `written`, and the files `inputs` it reads. With the first result of
-/// a run the record beside it is read: when it stands for this very
+/// Note the result the command was given as `output`, writes to the
+/// file `written` and names `result` (its record is `result` followed by
+/// [`ENDING`]), and the files `inputs` it reads. With the first result
+/// of a run the record beside it is read: when it stands for this very
 /// run, the command stops with [`Error::AlreadyDone`].
-pub fn names_result(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
+pub fn names_result(output: &Path, written: &Path, result: &Path, inputs: &[&Path]) -> Result<()> {
     let mut guard = run();
     let Some(run) = guard.as_mut() else {
         return Ok(());
@@ -337,7 +338,7 @@ pub fn names_result(output: &Path, written: &Path, inputs: &[&Path]) -> Result<(
     for input in inputs {
         run.reads(input, std::fs::metadata(input).ok().as_ref(), true)?;
     }
-    run.names_result(output, written)
+    run.names_result_as(output, written, result)
 }
 
 /// Note the file `written` that takes a result of a command that keeps

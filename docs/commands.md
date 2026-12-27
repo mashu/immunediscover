@@ -118,8 +118,11 @@ grep '\[4711\]' immunediscover.log
 ### A result that is already there
 
 A command that writes a result keeps a record of the run beside it:
-`exact.tsv.run.tsv` beside the result that was named `exact.tsv`. Run
-the same command again, and it computes nothing:
+`exact.tsv.run.tsv` beside the result that was named `exact.tsv`. A
+result that is always written compressed is named without `.gz`:
+`exact.tsv` and `exact.tsv.gz` are one result, written to
+`exact.tsv.gz`, with one record, `exact.tsv.run.tsv`, and the same files
+beside it. Run the same command again, and it computes nothing:
 
 ```
 $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
@@ -139,9 +142,8 @@ The result counts as already there when all of this holds:
 - the command and its settings are the same (`--log`, `--no-log`,
   `--no-plot` and `--color` are no settings: they leave the result as it
   is). A file is the same however it is named: `./demux.tsv.gz` and
-  `demux.tsv.gz` are one file, and `demux.tsv` and `demux.tsv.gz` are
-  one result of `preprocess demultiplex`, which names its files after
-  OUTPUT without `.gz`;
+  `demux.tsv.gz` are one file, and `exact.tsv` and `exact.tsv.gz` one
+  result;
 - every file the command reads is in the record and holds the same bytes
   as then;
 - every file the command wrote is still there and holds the same bytes.

@@ -135,11 +135,9 @@ impl HsmmParams {
 /// Where the learned model is written: the name of the output, without
 /// `.gz`, followed by `.model.tsv`.
 pub fn model_path(output: &Path) -> PathBuf {
-    let name = output.to_string_lossy();
-    PathBuf::from(format!(
-        "{}.model.tsv",
-        name.strip_suffix(".gz").unwrap_or(&name)
-    ))
+    let mut name = crate::io::path::without_gz(output).into_os_string();
+    name.push(".model.tsv");
+    PathBuf::from(name)
 }
 
 /// The learned model as a table: what the reads are searched with.

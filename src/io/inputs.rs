@@ -19,7 +19,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::compress::{lacks_end, open_maybe_gzip, open_reads};
-use super::path::always_gz;
+use super::path::{always_gz, without_gz};
 use super::tsv;
 use crate::error::{describe_io, Error, Result};
 use crate::logging::some_of;
@@ -503,17 +503,22 @@ fn writable(path: &Path) -> Result<()> {
 /// very run was made before, the command stops with
 /// [`Error::AlreadyDone`] ([`super::record`]).
 pub fn check_output(output: &Path, inputs: &[&Path]) -> Result<()> {
-    check_named(output, output, inputs)
+    check_named(output, output, output, inputs)
 }
 
 /// [`check_output`] for a result that is written gzip-compressed, with
 /// `.gz` added to its name where the name does not end in it: the file
-/// that is written is checked, and so is the name that was given.
+/// that is written is checked, and so is the name that was given. The
+/// result is named without `.gz` ([`without_gz`]): `exact.tsv` and
+/// `exact.tsv.gz` are one result, with one record.
 pub fn check_output_gz(output: &Path, inputs: &[&Path]) -> Result<()> {
-    check_named(output, &always_gz(output), inputs)
+    let written = always_gz(output);
+    check_named(output, &written, &without_gz(&written), inputs)
 }
 
-fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
+/// Check the result given as `output`, written to `written` and named
+/// `result`.
+fn check_named(output: &Path, written: &Path, result: &Path, inputs: &[&Path]) -> Result<()> {
     let names: &[&Path] = if written == output {
         &[output]
     } else {
@@ -541,7 +546,7 @@ fn check_named(output: &Path, written: &Path, inputs: &[&Path]) -> Result<()> {
             return Err(super::record::another_result(name));
         }
     }
-    super::record::names_result(output, written, &read)
+    super::record::names_result(output, written, result, &read)
 }
 
 /// Check the file `written` that takes a result of a command that keeps

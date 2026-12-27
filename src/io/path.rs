@@ -13,6 +13,17 @@ pub fn always_gz(path: &Path) -> PathBuf {
     }
 }
 
+/// The name of a result that is written compressed, without `.gz`:
+/// what its record and the files beside it are named after, so that
+/// `exact.tsv` and `exact.tsv.gz` name one result.
+pub fn without_gz(path: &Path) -> PathBuf {
+    let text = path.as_os_str().to_string_lossy();
+    match text.strip_suffix(".gz") {
+        Some(plain) => PathBuf::from(plain),
+        None => path.to_path_buf(),
+    }
+}
+
 /// Whether a file of this name is written compressed: a name that ends
 /// in `.gz` says that its content is gzip, and no other name does. Every
 /// file the program writes under a name the user chose follows this.

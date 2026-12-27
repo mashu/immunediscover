@@ -8,13 +8,14 @@ use super::flanks;
 use super::signal::SpacerRule;
 use crate::error::Result;
 use crate::io::inputs::{self, Input};
+use crate::io::path::without_gz;
 use crate::seq::reads_input;
 
 /// A table that is written beside the result table: `<output>.<what>.tsv`.
 pub(super) fn beside(output: &Path, what: &str) -> PathBuf {
-    let text = output.to_string_lossy();
-    let base = text.strip_suffix(".gz").unwrap_or(&text);
-    PathBuf::from(format!("{base}.{what}.tsv"))
+    let mut name = without_gz(output).into_os_string();
+    name.push(format!(".{what}.tsv"));
+    PathBuf::from(name)
 }
 
 /// `<output>.border.tsv`: what `--read-border` did, per donor and gene.

@@ -391,6 +391,80 @@ fn the_same_files_under_other_names_are_the_same_command() {
     }
 }
 
+/// A result that is written compressed is named without `.gz`:
+/// `exact.tsv` and `exact.tsv.gz` give one result, one record and the
+/// same files beside it, and a run with the other name is the same run.
+/// Nothing is written under the name without `.gz`, so a file of that
+/// name that is read, or the log, is no reason to refuse the run where
+/// the result was given with `.gz`; under the name that was given, or
+/// the name of the file that is written, it is.
+#[test]
+fn a_compressed_result_is_one_result_with_and_without_its_ending() {
+    let (dir, _) = demultiplexed();
+    let at = dir.path();
+    let exact = |output: &str, more: &[&str]| {
+        let mut arguments = EXACT.to_vec();
+        arguments[4] = output;
+        arguments.extend(more);
+        quiet(at, &arguments)
+    };
+    let said = exact("exact.tsv", &[]);
+    assert!(!said.contains("already there"), "{said}");
+    for output in ["exact.tsv.gz", "./exact.tsv", "exact.tsv"] {
+        let said = exact(output, &[]);
+        assert!(
+            said.contains("exact.tsv.gz is already there") && said.contains("exact.tsv.run.tsv)"),
+            "{output}: {said}"
+        );
+    }
+    // Anew under the other name, the record of this result is replaced.
+    let said = exact("exact.tsv.gz", &["--again"]);
+    assert!(
+        said.contains("The alleles that were found are written to"),
+        "{said}"
+    );
+    let records: Vec<String> = folder(at)
+        .into_keys()
+        .filter(|name| name.starts_with("exact") && name.ends_with(".run.tsv"))
+        .collect();
+    assert_eq!(records, ["exact.tsv.run.tsv"]);
+    assert_eq!(listed(at, "exact.tsv.run.tsv", "wrote"), ["exact.tsv.gz"]);
+
+    // A table that is read under the name without `.gz`.
+    let table = "allele_name\tsequence\nA\tACGTACGTAAAA\nB\tTTTTGGGGCCCC\n";
+    write(at, "t.tsv", table);
+    write(at, "x.fasta", ">x\nTTTTGGGGCCCC\n");
+    let exclude = |table: &'static str, output: &'static str| {
+        ["table", "exclude", table, output, "--fasta", "x.fasta"]
+    };
+    let said = quiet(at, &exclude("t.tsv", "t.tsv.gz"));
+    assert!(said.contains("1 kept: t.tsv.gz"), "{said}");
+    assert!(at.join("t.tsv.run.tsv").exists());
+    assert_eq!(text(at, "t.tsv"), table);
+    // Under the name that was given, or that of the file that is written.
+    let said = refused(at, &exclude("t.tsv", "t.tsv"));
+    assert!(
+        said.contains("t.tsv (output): this is also an input file"),
+        "{said}"
+    );
+    let said = refused(at, &exclude("t.tsv.gz", "t.tsv"));
+    assert!(
+        said.contains("t.tsv.gz (output): this is also an input file"),
+        "{said}"
+    );
+    // The log under the name without `.gz`, and under the name given.
+    let logged = |log: &'static str, output: &'static str| {
+        let mut arguments = vec!["--log", log];
+        arguments.extend(exclude("t.tsv", output));
+        arguments
+    };
+    let said = printed(&run(at, &logged("v.tsv", "v.tsv.gz")));
+    assert!(said.contains("1 kept: v.tsv.gz"), "{said}");
+    assert!(text(at, "v.tsv").contains("table exclude"));
+    let said = failed(at, &logged("w.tsv", "w.tsv"));
+    assert!(said.contains("w.tsv (log):"), "{said}");
+}
+
 /// A second result named by an option is in the record as well, and the
 /// command is not done while it is missing. Two results cannot have one
 /// name. A command that stops with an error leaves no record.
