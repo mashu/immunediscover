@@ -18,7 +18,10 @@
 //! sample and a donor without the gene can still show a few stray reads.
 //! They have no part in the medians ([`crate::stats::held`]): on a plate
 //! where most donors lack a gene, or most wells are empty, the median
-//! would be that of the strays, and no stray would lie below it.
+//! would be that of the strays, and no stray would lie below it. To tell
+//! who has a gene, its share is held against what a gene gives in the same
+//! donor ([`genes_shared_by`]): a donor with one gene left, as some cell
+//! lines have of the D genes, gives it all of the reads.
 
 use super::counts::{first_variant_rows, VariantColumns};
 use crate::error::Result;
@@ -93,6 +96,35 @@ fn holding(frame: &Frame, by: &[&str], counted: &[bool], amounts: &Numbers) -> R
         .zip(least)
         .map(|((counted, amount), least)| *counted && amount.is_none_or(|amount| amount >= least))
         .collect())
+}
+
+/// Among how many genes the reads of a donor are shared out, row by row:
+/// the number of genes that, each with as many reads, would give two reads
+/// taken at random the same chance to be of one gene. Strays do not count
+/// here, as they are hardly ever taken. `once_a_gene` marks one row for
+/// each gene of a donor that is counted among its reads.
+///
+/// The share of a gene, times this, is what the gene gives beside the
+/// others of the donor, however many these are.
+fn genes_shared_by(
+    frame: &Frame,
+    donor: &[&str],
+    once_a_gene: &[bool],
+    gene_share: &Numbers,
+) -> Result<Numbers> {
+    Ok(frame.group_by(donor)?.broadcast(|rows| {
+        let shares = rows.iter().filter(|&&row| once_a_gene[row]);
+        let of_one_gene: f64 = shares
+            .filter_map(|&row| gene_share[row])
+            .map(|share| share * share)
+            .sum();
+        (of_one_gene > 0.0).then(|| 1.0 / of_one_gene)
+    }))
+}
+
+/// The product, row by row, where both are known.
+fn products(a: &Numbers, b: &Numbers) -> Numbers {
+    a.iter().zip(b).map(|(a, b)| Some((*a)? * (*b)?)).collect()
 }
 
 /// `numerator / denominator` row by row. Where there is nothing to take
@@ -180,8 +212,22 @@ pub fn add_plate_context(
             .map(|(counted, reads)| *counted && *reads as f64 >= least_reads)
             .collect()
     };
-    let with_allele = holding(counts, &[name], &sampled(&once), &allele_share)?;
-    let with_gene = holding(counts, &[gene], &sampled(&once_a_gene), &gene_share)?;
+    let counted_genes: Vec<bool> = (once_a_gene.iter().zip(&in_locus))
+        .map(|(first, inside)| *first && *inside)
+        .collect();
+    let genes = genes_shared_by(counts, &[well, case], &counted_genes, &gene_share)?;
+    let with_allele = holding(
+        counts,
+        &[name],
+        &sampled(&once),
+        &products(&allele_share, &genes),
+    )?;
+    let with_gene = holding(
+        counts,
+        &[gene],
+        &sampled(&once_a_gene),
+        &products(&gene_share, &genes),
+    )?;
     let usual_case_count = usual(0..counts.nrows(), &sampled(&once_a_donor), &case_count);
 
     let columns: Vec<(&str, Numbers)> = vec![
@@ -312,6 +358,28 @@ mod tests {
         );
     }
 
+    /// The plate columns of donors, one in a well, with the reads of their
+    /// alleles. The letters before the star name the gene.
+    fn plate_of(rows: &[(String, &str, i64)]) -> Frame {
+        let of = |value: fn(&(String, &str, i64)) -> String| {
+            Column::from_strings(rows.iter().map(value).collect::<Vec<_>>())
+        };
+        let mut frame = Frame::from_columns([
+            ("well", of(|row| row.0.clone())),
+            ("case", of(|row| row.0.clone())),
+            (
+                "gene",
+                of(|row| row.1.split('*').next().unwrap().to_string()),
+            ),
+            ("name", of(|row| row.1.to_string())),
+            ("sequence", of(|row| row.1.to_string())),
+            ("count", Column::from_ints(rows.iter().map(|row| row.2))),
+        ])
+        .unwrap();
+        add_plate_context(&mut frame, &NAMED, None).unwrap();
+        frame
+    }
+
     /// A donor with a tenth of the reads of the others and the same
     /// alleles stands beside them as they do, in every column but the one
     /// for the depth.
@@ -323,19 +391,7 @@ mod tests {
                 rows.push((donor.to_string(), name, depth * part));
             }
         }
-        let of = |value: fn(&(String, &str, i64)) -> String| {
-            Column::from_strings(rows.iter().map(value).collect::<Vec<_>>())
-        };
-        let mut frame = Frame::from_columns([
-            ("well", of(|row| row.0.clone())),
-            ("case", of(|row| row.0.clone())),
-            ("gene", of(|row| row.1[..1].to_string())),
-            ("name", of(|row| row.1.to_string())),
-            ("sequence", of(|row| row.1.to_string())),
-            ("count", Column::from_ints(rows.iter().map(|row| row.2))),
-        ])
-        .unwrap();
-        add_plate_context(&mut frame, &NAMED, None).unwrap();
+        let frame = plate_of(&rows);
         for column in [
             "allele_to_cross_case_median_ratio",
             "gene_to_cross_case_median_ratio",
@@ -359,20 +415,7 @@ mod tests {
             rows.push((format!("D{donor}"), "B*01", others(donor)));
             rows.push((format!("D{donor}"), "C*01", others(donor)));
         }
-        let of = |value: fn(&(String, &str, i64)) -> String| {
-            Column::from_strings(rows.iter().map(value).collect::<Vec<_>>())
-        };
-        let mut frame = Frame::from_columns([
-            ("well", of(|row| row.0.clone())),
-            ("case", of(|row| row.0.clone())),
-            ("gene", of(|row| row.1[..1].to_string())),
-            ("name", of(|row| row.1.to_string())),
-            ("sequence", of(|row| row.1.to_string())),
-            ("count", Column::from_ints(rows.iter().map(|row| row.2))),
-        ])
-        .unwrap();
-        add_plate_context(&mut frame, &NAMED, None).unwrap();
-        frame
+        plate_of(&rows)
     }
 
     #[test]
@@ -393,6 +436,49 @@ mod tests {
         ] {
             assert_eq!(floats(&frame, column)[0], Some(1000.0), "{column}");
         }
+    }
+
+    /// Four cell lines that lost all D genes but one, whose reads are all
+    /// of that one, beside 27 donors with 25 genes.
+    #[test]
+    fn donors_with_one_gene_left_do_not_make_strays_of_the_others() {
+        let genes: Vec<String> = (0..25).map(|gene| format!("G{gene}*01")).collect();
+        let mut rows: Vec<(String, &str, i64)> = Vec::new();
+        for line in 0..4 {
+            rows.push((format!("L{line}"), "G0*01", 2500));
+            // Reads of other wells, some more of them for the genes that
+            // lie beside the one that is left.
+            for (stray, gene) in genes[1..6].iter().enumerate() {
+                rows.push((format!("L{line}"), gene, 5 + stray as i64));
+            }
+        }
+        for donor in 0..27 {
+            for gene in &genes {
+                rows.push((format!("D{donor}"), gene, 100));
+            }
+        }
+        let frame = plate_of(&rows);
+        for column in [
+            "allele_to_cross_case_median_ratio",
+            "gene_to_cross_case_median_ratio",
+        ] {
+            let ratios = floats(&frame, column);
+            for (row, ratio) in rows.iter().zip(&ratios) {
+                let ratio = ratio.unwrap();
+                if row.0.starts_with('D') {
+                    // Before: 0.04 for the gene the lines have left, below
+                    // the 0.05 that is asked of a gene.
+                    assert_eq!(ratio, 1.0, "{column}: {row:?}");
+                } else {
+                    assert_eq!(row.1 == "G0*01", ratio > 20.0, "{column}: {row:?}");
+                    assert!(ratio > 20.0 || ratio < 0.1, "{column}: {row:?} {ratio}");
+                }
+            }
+        }
+        assert_eq!(
+            floats(&frame, "cross_case_median_gene_count")[0],
+            Some(100.0)
+        );
     }
 
     #[test]

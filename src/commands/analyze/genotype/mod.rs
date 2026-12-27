@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 
 use self::alleles::{alleles_of, Row};
 use self::call::{call_genotype, GenotypeCall, Limits, Zygosity};
+use super::haplotypes::cohort;
+use super::haplotypes::same_gene::{clearest_of_each_gene, of_one_gene};
 use super::joined::say_who_lacks_genes;
 use super::results::{self, Needs, COUNT};
 use crate::error::Result;
@@ -21,7 +23,7 @@ use crate::frame::{format_float, round_digits, Column, Frame};
 use crate::io::fasta::read_fasta;
 use crate::io::inputs::{self, Input};
 use crate::io::tsv::write_tsv;
-use crate::logging::counted;
+use crate::logging::{counted, some_of};
 use crate::{info, warn};
 
 /// The copies of an allele, as the search writes them; and of a gene, as
@@ -48,6 +50,25 @@ fn load_novel_names(path: &Path) -> Result<HashSet<String>> {
         .iter()
         .map(|r| r.allele_name().to_string())
         .collect())
+}
+
+/// Warn of genes two of whose alleles are in the same donors more often
+/// than one allele on each chromosome gives. Of such a gene the genotypes
+/// are not those of one place in the genome, however many reads there are.
+fn say_which_are_two_genes(rows: &[results::Row]) {
+    let cohort = cohort::carried(rows);
+    let pairs = of_one_gene(cohort.genes.values());
+    let often = pairs.iter().filter(|pair| pair.far_more_than_chance());
+    let clearest = clearest_of_each_gene(often);
+    if clearest.is_empty() {
+        return;
+    }
+    warn!(
+        "{} two alleles in the same donors more often than one allele on each chromosome brings about: {}. One of the two is probably no allele of this gene but one of another that the database lacks, or an error that comes again and again; or the gene is there twice on a chromosome. The genotypes of {} are then not to be relied on. The column `segregates` of the search is false for a sequence that nearly every donor has",
+        counted(clearest.len(), "gene has", "genes have"),
+        some_of(clearest.iter().map(|pair| pair.in_words()), 5),
+        if clearest.len() == 1 { "this gene" } else { "these genes" },
+    );
 }
 
 /// What the table is read for.
@@ -260,6 +281,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             );
         }
     }
+    say_which_are_two_genes(&read);
     say_who_lacks_genes(
         carried.iter().map(|of| (of.donor, of.gene)),
         "a donor with one allele of a gene may have inherited two and lost one, here and in the donors that are not named, and `homozygous` says only what is in the DNA",

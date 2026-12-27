@@ -68,13 +68,14 @@ more genes in a row that other donors have, beginning with the gene next
 to where segments are joined:
 
 ```
-warning: 11 donors lack 3 or more genes in a row that other donors have, next to where gene segments are joined (S00: 20 from IGHV6-1 to IGHV3-30, S01: 3 from IGHV6-1 to IGHV1-3, S02: 27 from IGHV6-1 to IGHV1-46, ...)
+warning: 11 donors lack 3 or more genes in a row that other donors have, next to where gene segments are joined: IGHV genes in 11 donors, at most the 27 from IGHV6-1 to IGHV1-46. This is what is left of a locus in B cells, ...
 ```
 
-Such a donor has lost these genes on both chromosomes. This is a sign for
-the whole plate and not a list of the lines concerned: on made-up plates
-a quarter to well over half of the lines showed it for V genes, and fewer
-for J genes. The others had lost genes on one chromosome only, or fewer
+Such a donor has lost these genes on both chromosomes: the donors without a
+row for these genes in the table that the command read. No donor is named,
+as messages are kept in the log. This is a sign for the whole plate and not
+a list of the lines concerned: on made-up plates a fifth to two thirds of
+the lines showed it for V genes, and fewer for D and J genes. The others had lost genes on one chromosome only, or fewer
 than three, and nothing tells them from people who were born so. On
 made-up plates of blood no donor showed it. It is looked for where the
 names tell the order of the genes, in the three immunoglobulin loci.

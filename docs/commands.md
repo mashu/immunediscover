@@ -537,6 +537,22 @@ they are equally long; the command warns and names the entries, which
 are worth a look in the database. Two names of the database
 with the same sequence are one allele: its reads are reported under the
 name that stands first, and the command says which names that concerns.
+
+**An allele the donor does not have.** A donor can have an allele that is one
+of the database with a base or more added at the end of the gene. The one of
+the database lies in all of its reads and is counted, though the donor does
+not have it: there is nothing longer in the database to count them for. An
+allele that has lost a base there can do the same, as above, when the
+database does not have it. The heptamer shows both: it stands some bases
+farther out than beside the gene in other donors, or farther in. The command
+then warns, with the alleles, the number of donors and the number of bases.
+It takes nothing away, because the entry of the database may as well be cut
+at another base. `discover alleles` reports the sequence that the donor has;
+add it to the database, also when a single donor has it (`table to-fasta`
+without `--min-cases 2`), and search again. Of the 361 signals beside the
+genes of the seven human loci in the reference genome (GRCh38) none gives
+this warning.
+
 An allele that holds an `N` (a base that is not known) cannot lie
 unchanged in a read and is not looked for; the command names those too.
 An allele is looked for as it stands in the database, not as its
@@ -1828,6 +1844,18 @@ chance is 0.73 for a donor with 5 reads of its one allele, 0.28 with 10,
 is `undecided`. With `--max-missed 1` every donor with one allele is
 called homozygous.
 
+**Two genes under one name.** The primers can read a gene that the
+database lacks: a pseudogene, or a copy that lies elsewhere. Its reads go
+to the gene nearest to it, in every donor, and that gene then looks
+heterozygous in nearly all of them, or as if it had three alleles. The
+command compares, for every two alleles of a gene, how many donors have
+both with how many would if every chromosome had one of them, and warns
+when there are far more: [the same test](#two-alleles-of-one-gene-in-the-same-donors)
+as in `analyze haplotypes`, with a stricter limit (a q-value of 0.001 and
+not 0.05), so that one plate in a thousand gives the warning by chance.
+The genotypes of the genes it names are not to be relied on until the
+sequence has a name of its own.
+
 **DNA of cell lines.** A line of B cells has lost genes on one or both
 chromosomes, and a donor with two alleles can show one. The command warns
 when donors of the plate lack genes the way such cells do
@@ -2726,6 +2754,16 @@ sequence, so the order of the rows decides nothing:
   sequences found in two or more donors: the donors of all rows of the
   sequence, whatever its name in a row and however many wells a donor
   has.
+
+- **A sequence that is no allele is named.** With `--not-in`, and a table
+  with the column [`segregates`](evidence.md#when-a-sequence-does-not-segregate),
+  a warning names the new sequences for which most rows say `false`. They
+  are written, as they may be what you are after, but nearly every donor
+  has them, as a gene that the database lacks. Under the name of the
+  nearest allele such a sequence makes the genotypes of that gene wrong in
+  nearly every donor. Give it the name of its own gene in the FASTA file
+  ([search genome](#search-genome) says where it lies), or leave it out
+  with [`table exclude`](#table-exclude) `--alleles`.
 
 `--not-in IGHV.fasta` is the way to get the sequences that the database
 does not hold: sequences are compared, not names. A name says nothing

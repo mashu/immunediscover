@@ -643,10 +643,25 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       the two a read shows (`exact/beside.rs`). Before, the longer one was
       counted, against what `discover alleles` had found: on a made-up
       plate of D genes 16 donors who had both alleles were called
-      homozygous.
+      homozygous. An allele that is counted in a donor who has a longer or
+      a shorter one that the database lacks is named in a warning
+      (`exact/other_end.rs`).
+    - **Donors with few genes left.** Which donors have a gene, and which
+      only show strays of it, was judged by the share of the gene in the
+      reads of the donor. A cell line that has a single D gene left gives it
+      every read, and with four such lines on a plate the donors with all D
+      genes, at 3 % for this one, were taken for strays: `search exact`
+      reported the gene for none of them. The share is now held against
+      what a gene gives in the same donor (`columns/plate.rs`).
     - **`analyze genotype`.** The column `copies` says how many copies of
       the gene the donor has: a `homozygous` donor with one lacks the gene
       on a chromosome, or has an allele that was not looked for.
+    - **A gene that the database lacks.** `table to-fasta --not-in` names
+      the new sequences that do not segregate, and `analyze genotype` the
+      genes with two alleles in the same donors more often than one allele
+      on each chromosome gives. Before, only a column said so, and the
+      genotypes of the gene nearest to the missing one were wrong without
+      a word (93 of 1,031 on a made-up plate of D genes that lacks two).
     - **Cell lines.** `analyze genotype` and `analyze haplotypes` warn when
       donors lack the genes next to where segments are joined, as B cell
       lines do (`analyze/joined.rs`), and a

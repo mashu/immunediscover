@@ -15,8 +15,8 @@ use super::rows::CountRow;
 use super::searched::Searched;
 use super::tables::{self, border_table, written, COLUMNS};
 use super::{
-    refgene, search, searched_in, thresholds, ExactSearch, ExactSearchSettings, ShareRule,
-    Thresholds,
+    other_end, refgene, search, searched_in, thresholds, ExactSearch, ExactSearchSettings,
+    ShareRule, Thresholds,
 };
 use crate::columns;
 use crate::error::Result;
@@ -107,6 +107,9 @@ pub fn run(params: &ExactParams) -> Result<()> {
     };
     let (counts, plate, filtered) = frequencies::apply_frequency_filters(counts, &filters)?;
     filtered.say(&filters);
+    if let Some(message) = other_end::message(&counts, &found.layout, ready.settings.gene) {
+        warn!("{message}");
+    }
     let table = reported(params, &found, &counts, &plate)?;
     write_tables(params, &found, &table)
 }

@@ -32,6 +32,9 @@ pub const WRITTEN: ClusterColumns<'static> = ClusterColumns {
     distance: super::DB_DISTANCE,
 };
 
+/// Whether the donors carry a sequence as they carry an allele.
+pub const SEGREGATES: &str = "segregates";
+
 /// Names of the evidence columns, in table order.
 pub const COLUMNS: [&str; 7] = [
     "copies",
@@ -39,7 +42,7 @@ pub const COLUMNS: [&str; 7] = [
     "relation",
     "donors_seen",
     "carriers",
-    "segregates",
+    SEGREGATES,
     "usual_parent_ratio",
 ];
 
@@ -47,7 +50,7 @@ pub const COLUMNS: [&str; 7] = [
 /// database sequences only, so that the plate shows no artifacts to learn
 /// from. How many copies a well holds, and how the sequence is spread
 /// over the donors, can still be said.
-pub const WITHOUT_ARTIFACTS: [&str; 4] = ["copies", "donors_seen", "carriers", "segregates"];
+pub const WITHOUT_ARTIFACTS: [&str; 4] = ["copies", "donors_seen", "carriers", SEGREGATES];
 
 /// Three significant digits: the estimates are not more precise.
 fn rounded(x: f64) -> f64 {
@@ -204,7 +207,7 @@ fn column(name: &str, rows: &[Option<&Observation>]) -> Option<Column> {
         ),
         "donors_seen" => ints(&|o| o.evidence.donors_seen as i64),
         "carriers" => ints(&|o| o.evidence.carriers as i64),
-        "segregates" => Column::Bool(
+        SEGREGATES => Column::Bool(
             rows.iter()
                 .map(|o| {
                     o.filter(|o| o.evidence.segregation_told)

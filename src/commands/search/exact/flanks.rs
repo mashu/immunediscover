@@ -285,6 +285,32 @@ impl Layout {
             .collect()
     }
 
+    /// What the parts tell of the bases next to the allele on a side of its
+    /// signal, from the gene outwards: the heptamer and the spacer, or the
+    /// bases that are reported. Empty where the bases next to the allele
+    /// are not among them.
+    pub fn outwards(&self, parts: &[String], side: Side) -> String {
+        let nearest_first: [&[Part]; 2] = [
+            &[Part::Signal(side, RssElement::Heptamer), Part::Bases(side)],
+            &[Part::Signal(side, RssElement::Spacer)],
+        ];
+        let mut bases = String::new();
+        for wanted in nearest_first {
+            let place = self
+                .parts
+                .iter()
+                .position(|(_, part)| wanted.contains(part));
+            let Some(value) = place.and_then(|at| parts.get(at)) else {
+                break;
+            };
+            match side {
+                Side::After => bases.push_str(value),
+                Side::Before => bases.extend(value.chars().rev()),
+            }
+        }
+        bases
+    }
+
     /// The sides on which a part is reported whose place depends on the
     /// length of the spacer: the spacer itself and the nonamer.
     pub fn sides_by_spacer(&self) -> Vec<Side> {

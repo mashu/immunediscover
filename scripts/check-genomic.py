@@ -16,6 +16,7 @@ reported that is not there, and which genotypes are right.
     python3 scripts/check-genomic.py --kinds IGHD TRAJ --seeds 1 2 3
     python3 scripts/check-genomic.py --kinds IGHV IGHJ --cells line
     python3 scripts/check-genomic.py --kinds IGHV --chimeras 0.06 --copying-errors 1e-5
+    python3 scripts/check-genomic.py --kinds IGHV TRAV --discover='--min-ratio 0.1'
 
 A line per plate:
 
@@ -66,11 +67,14 @@ class Allele:
 class Population:
     """The alleles of the genes of a kind, and how chromosomes are made."""
 
-    def __init__(self, rng, locus, segment, beside):
-        self.rng, self.beside = rng, beside
+    def __init__(self, rng, locus, segment, args):
+        self.rng, self.beside = rng, args.beside
         self.genes = made.genes_of(locus)
         self.target = [gene for gene in self.genes if gene.segment == segment]
         self.known = self.database(locus, segment)
+        # Genes the primers read and the database does not have.
+        self.unlisted = {gene.name for gene in rng.sample(self.target, args.unlisted)} if args.unlisted else set()
+        self.known = {name: bases for name, bases in self.known.items() if name.split("*")[0] not in self.unlisted}
         self.alleles = {gene.name: self.alleles_of(gene) for gene in self.genes}
         self.new = self.add_new_alleles()
         # Neighbours that some chromosomes lack, and a gene some have twice.
@@ -162,6 +166,7 @@ class Plate:
         # Per donor and gene: the alleles in the tube, and as inherited.
         self.carried = {donor: collections.defaultdict(set) for donor in self.donors}
         self.inherited = {donor: collections.defaultdict(set) for donor in self.donors}
+        self.somatic = set()
         # Reads of a donor that hold an allele without an error.
         self.clean = collections.Counter()
         self.reads, self.few_reads, self.chimeras = [], set(), 0
@@ -183,6 +188,8 @@ class Plate:
             if reads < 0.1 * laboratory.reads:
                 self.few_reads.add(donor)
             self.sequence(number, donor, int(reads), cells, how_well, sequencer)
+        # What a line changed to an allele that people have is one.
+        self.somatic -= {*population.known.values(), *population.new}
         rng.shuffle(self.reads)
 
     def spread(self, by):
@@ -222,6 +229,8 @@ class Plate:
             for copy in (copy for chromosome in chromosomes for copy in chromosome):
                 if copy.gene.segment == self.segment:
                     of_donor[copy.gene.name].add(copy.bases)
+                    if copy.somatic:
+                        self.somatic.add(copy.bases)
 
     def sequence(self, number, donor, reads, cells, how_well, sequencer):
         tubes = []
@@ -268,18 +277,18 @@ class Plate:
             out.writelines(f">{name}\n{bases}\n" for name, bases in known.items())
 
 
-def run(program, folder, segment):
+def run(args, folder, segment):
     """The steps a user takes, and what the program said."""
     said = []
     for step in f"""\
 preprocess demultiplex plate.fastq.gz indices.tsv reads.tsv --min-length 40
-discover alleles reads.tsv.gz known.fasta new.tsv -g {segment}
+discover alleles reads.tsv.gz known.fasta new.tsv -g {segment} {args.discover}
 analyze chimera new.tsv.gz chimeras.tsv
 table to-fasta new.tsv.gz new.fasta --not-in known.fasta --min-cases 2
 fasta merge known.fasta new.fasta all.fasta
-search exact reads.tsv.gz all.fasta found.tsv -g {segment}
-analyze genotype found.tsv.gz genotypes.tsv""".splitlines():
-        done = subprocess.run([program, "--no-log", "--no-plot", *step.split()], cwd=folder, capture_output=True, text=True)
+search exact reads.tsv.gz all.fasta found.tsv -g {segment} {args.exact}
+analyze genotype found.tsv.gz genotypes.tsv {args.genotype}""".splitlines():
+        done = subprocess.run([args.program, "--no-log", "--no-plot", *step.split()], cwd=folder, capture_output=True, text=True)
         said.append(f"$ {step}\n{done.stdout}{done.stderr}")
         if done.returncode:
             raise SystemExit(f"{step}\nfailed:\n{done.stderr}")
@@ -291,7 +300,7 @@ def rows(path):
         return list(csv.DictReader(table, delimiter="\t"))
 
 
-WORDS = {1: "homozygous", 2: "heterozygous"}
+WORDS = {0: "without an allele", 1: "homozygous", 2: "heterozygous"}
 
 
 class Judged:
@@ -311,19 +320,32 @@ class Judged:
         self.missed = self.enough - found
         self.new_enough = {key for key in enough if key[1] in population.new}
         self.new_missed = self.new_enough - new
-        self.false = (found | new) - everywhere
+        said = (folder / "said.txt").read_text()
+        # Where a donor has a longer or a shorter allele that the database
+        # lacks, one of the database can lie in the reads in its place. The
+        # program says so by the name of the allele.
+        named = "".join(line for line in said.splitlines() if "in donors who may not have" in line)
+        names = {(row["case"], row["sequence"]): row["allele_name"] for row in rows(folder / "found.tsv.gz")}
+        self.false = {(donor, bases) for donor, bases in (found | new) - everywhere
+                      if not (names.get((donor, bases), "?") in named and self.ends_elsewhere(plate.carried[donor], bases))}
         self.genotypes, self.wrong = collections.Counter(), []
         self.hidden = 0
         for row in rows(folder / "genotypes.tsv"):
             donor, gene, called = row["case"], row["gene"], row["genotype"]
-            alleles = plate.carried[donor].get(gene, set())
+            # A somatic variant is no allele: one line has it, and what is
+            # found in one donor alone is not looked for.
+            alleles = plate.carried[donor].get(gene, set()) - plate.somatic
             true = WORDS.get(len(alleles), "more than two alleles")
             verdict = "undecided" if called == "undecided" else "right" if called == true else "wrong"
             self.genotypes[verdict] += 1
             if verdict == "wrong":
                 self.wrong.append(f"{donor} {gene}: {called}, truly {true}")
             self.hidden += called == "homozygous" and len(plate.inherited[donor].get(gene, ())) > 1
-        self.lost_genes = "genes in a row that other donors have" in (folder / "said.txt").read_text()
+        self.lost_genes = "genes in a row that other donors have" in said
+
+    @staticmethod
+    def ends_elsewhere(carried, bases):
+        return any(bases in allele or allele in bases for alleles in carried.values() for allele in alleles)
 
     @staticmethod
     def of_two_donors(new):
@@ -339,7 +361,7 @@ def one_plate(kind, seed, args, laboratory):
     """Make a plate, run the program on it and judge."""
     locus, segment = kind[:3], kind[3]
     rng = random.Random(f"{seed} {kind}")
-    population = Population(rng, locus, segment, args.beside)
+    population = Population(rng, locus, segment, args)
     plate = Plate(rng, population, locus, segment, args, laboratory)
     with tempfile.TemporaryDirectory() as folder:
         folder = pathlib.Path(folder)
@@ -347,7 +369,7 @@ def one_plate(kind, seed, args, laboratory):
             folder = args.keep / f"{kind}-{seed}"
             folder.mkdir(parents=True, exist_ok=True)
         plate.write(folder, population.known)
-        (folder / "said.txt").write_text(run(args.program, folder, segment))
+        (folder / "said.txt").write_text(run(args, folder, segment))
         judged = Judged(folder, plate, population)
     line = (
         f"{kind}  {seed:4}  {len(plate.reads):7,}  {len(judged.enough) - len(judged.missed):5}/{len(judged.enough):<5}"
@@ -370,7 +392,12 @@ def main():
     parser.add_argument("--cells", choices=["blood", "line"], default="blood",
                         help="blood or saliva, or lymphoblastoid cell lines")
     parser.add_argument("--clone", type=float, default=1.0, help="share of the cells of a line that are one clone")
+    parser.add_argument("--unlisted", type=int, default=0,
+                        help="genes on the plate that the database does not have, as pseudogenes and copies elsewhere can be")
     parser.add_argument("--beside", type=int, default=60, help="bases that the primers leave on either side of a gene (8 to 100)")
+    for command in ("discover", "exact", "genotype"):
+        parser.add_argument(f"--{command}", default="", metavar="OPTIONS",
+                            help=f"further options for this step, in one word: --{command}='--min-ratio 0.05'")
     parser.add_argument("--jobs", type=int, default=2, help="plates at a time")
     parser.add_argument("--keep", type=pathlib.Path, help="keep the files of every plate in this folder")
     for field in dataclasses.fields(made.Laboratory):

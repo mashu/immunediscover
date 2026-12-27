@@ -9,6 +9,7 @@ pub mod flanks;
 pub mod frequencies;
 mod genes;
 mod messages;
+mod other_end;
 mod plate;
 pub mod refgene;
 pub mod rows;

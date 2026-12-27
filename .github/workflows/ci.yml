@@ -65,6 +65,8 @@ jobs:
         run: |
           python3 scripts/check-genomic.py --program target/debug/immunediscover \
             --kinds IGHD TRBJ --donors 32 --reads 1000
+          python3 scripts/check-genomic.py --program target/debug/immunediscover \
+            --cells line --kinds IGHD IGHJ --seeds 10 --donors 32 --reads 1000
 
   # The oldest Rust that builds the program, as Cargo.toml states it
   # (rust-version): the program is built and tested with exactly that

@@ -606,8 +606,44 @@ fn donors_who_lost_the_genes_next_to_the_join_are_named() {
         }
         let said = said("lost.tsv");
         let wanted =
-            format!("warning: 1 donor lacks {sign} (D3: 4 from IGHV6-1 to IGHV3-23). This is what is left of a locus in B cells");
+            format!("warning: 1 donor lacks {sign}: IGHV genes in 1 donor, at most the 4 from IGHV6-1 to IGHV3-23. This is what is left of a locus in B cells");
         assert!(said.contains(&wanted), "{command}:\n{said}");
         std::fs::remove_file(at.join("result.tsv")).unwrap();
     }
+}
+
+#[test]
+fn an_allele_that_is_with_another_in_every_donor_is_no_allele_of_the_gene() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    // Forty donors with two alleles of the gene G as they are inherited (a
+    // quarter with each alone, half with both). In the second table a
+    // sequence of another gene goes under the name of G in all of them.
+    let found = |other: bool| -> String {
+        let mut rows = "case\tgene\tallele_name\tsequence\tcount\n".to_string();
+        for donor in 0..40 {
+            let mut carried = match donor % 4 {
+                0 => vec![("G*01", "AAAA")],
+                1 => vec![("G*02", "AAAC")],
+                _ => vec![("G*01", "AAAA"), ("G*02", "AAAC")],
+            };
+            if other {
+                carried.push(("G*01_S1234", "AAAG"));
+            }
+            for (name, bases) in carried {
+                rows += &format!("D{donor}\tG\t{name}\t{bases}\t100\n");
+            }
+        }
+        rows
+    };
+    std::fs::write(at.join("one.tsv"), found(false)).unwrap();
+    std::fs::write(at.join("two.tsv"), found(true)).unwrap();
+    let said = |input: &str| printed(&run(at, &["analyze", "genotype", input, "result.tsv"]));
+    let sign = "more often than one allele on each chromosome brings about";
+    assert!(!said("one.tsv").contains(sign));
+    let said = said("two.tsv");
+    assert!(
+        said.contains(&format!("warning: 1 gene has two alleles in the same donors {sign}: G*01 and G*01_S1234 (30 of the 30 donors with the rarer one have both). ")),
+        "{said}"
+    );
 }

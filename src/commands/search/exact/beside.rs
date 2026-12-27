@@ -25,12 +25,12 @@ use crate::seq::slice::{after, before};
 use crate::seq::GeneType;
 
 /// Bases of the heptamer next to the gene that recombination needs.
-const NEEDED: usize = 3;
+pub(super) const NEEDED: usize = 3;
 /// Bases of the seven that agree with the usual heptamer where there is
 /// one, those that are needed among them. Chosen: a heptamer differs from
 /// the usual one in one or two bases at most in all but a few genes, and
 /// seven bases taken by chance are taken for one once in 250 times.
-const AGREEING: usize = 5;
+pub(super) const AGREEING: usize = 5;
 
 /// Whether the needed bases of a heptamer stand next to the end `at` of a
 /// gene, and whether the whole looks like one.

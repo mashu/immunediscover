@@ -28,7 +28,7 @@ use self::cohort::Gene;
 pub use self::cohort::{carried, Carried};
 pub use self::limits::Support;
 use self::report::{reports, Locus, Report};
-use self::same_gene::{of_one_gene, OneGene};
+use self::same_gene::{clearest_of_each_gene, of_one_gene, OneGene};
 use self::stretches::stretches;
 pub use self::stretches::Settings;
 use super::joined::say_who_lacks_genes;
@@ -211,14 +211,11 @@ fn say_what_was_found(reports: &[Report<'_>], genes: usize, settings: &Settings)
 /// each chromosome gives.
 fn say_which_meet_too_often(pairs: &[OneGene<'_>]) {
     let often = || pairs.iter().filter(|pair| pair.more_than_chance());
-    if let Some(clearest) = often().min_by(|x, y| x.p_value.total_cmp(&y.p_value)) {
-        let (with_a, with_b, with_both) = clearest.donors;
+    if let Some(clearest) = clearest_of_each_gene(often()).first() {
         info!(
-            "Two alleles of one gene in the same donors more often than chance brings about: {} pairs, the clearest {} and {} ({with_both} of the {} donors with the rarer one have both). Either the gene is there twice on a chromosome, or one of the two is no allele of it",
+            "Two alleles of one gene in the same donors more often than chance brings about: {} pairs, the clearest {}. Either the gene is there twice on a chromosome, or one of the two is no allele of it",
             often().count(),
-            clearest.gene.name_of(clearest.states.0),
-            clearest.gene.name_of(clearest.states.1),
-            with_a.min(with_b),
+            clearest.in_words(),
         );
     }
 }

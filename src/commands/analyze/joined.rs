@@ -17,12 +17,12 @@
 //! inherited: the V genes next to the D genes are missing, one after the
 //! other, up to the gene that was joined. Donors with [`IN_A_ROW`] such
 //! genes missing are named here. They are a sign for the whole plate, not
-//! a list of the donors concerned: of a plate of cell lines a third to
-//! two thirds show it.
+//! a list of the donors concerned: of the donors of a plate of cell lines
+//! a fifth to two thirds show it in the V genes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::logging::{counted, some_of};
+use crate::logging::counted;
 use crate::seq::locus::along_loci;
 use crate::warn;
 
@@ -30,8 +30,9 @@ use crate::warn;
 /// lacks. Chosen: one or two neighbouring genes are missing from both
 /// chromosomes of a donor now and then, by inheritance or for want of
 /// reads. With three, no donor of 23 simulated plates of blood was named,
-/// six of them with few and very uneven reads, and 13 to 28 of the 46
-/// donors of plates of cell lines (V genes; `scripts/check-genomic.py`).
+/// six of them with few and very uneven reads, and 9 to 29 of the 46
+/// donors of plates of cell lines (genes IGHV and IGLV, seeds 1 to 3 of
+/// `scripts/check-genomic.py --cells line`).
 const IN_A_ROW: usize = 3;
 /// A gene counts when at least one in so many donors has it: what hardly
 /// any donor has is not missing. Chosen: of a plate of cell lines more
@@ -109,6 +110,30 @@ fn lacking<'a>(held: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<Lackin
     found
 }
 
+/// What the donors lack, one entry for every kind of gene (`IGHV`): in how
+/// many donors, and the most that is missing. No donor is named, as the
+/// messages of a run end up in its log; the genes a donor has are in the
+/// table that the command read.
+fn by_kind_of_gene(lacking: &[Lacking]) -> Vec<String> {
+    let mut kinds: BTreeMap<&str, Vec<&Lacking>> = BTreeMap::new();
+    for of in lacking {
+        let kind = of.genes[0].get(..4).unwrap_or_default();
+        kinds.entry(kind).or_default().push(of);
+    }
+    (kinds.into_iter())
+        .filter_map(|(kind, donors)| {
+            let most = donors.iter().max_by_key(|of| of.genes.len())?;
+            Some(format!(
+                "{kind} genes in {}, at most the {} from {} to {}",
+                counted(donors.len(), "donor", "donors"),
+                most.genes.len(),
+                most.genes.first()?,
+                most.genes.last()?,
+            ))
+        })
+        .collect()
+}
+
 /// Warn when donors lack genes the way cells do that joined their gene
 /// segments; `so` says what that means for the result of the command.
 pub fn say_who_lacks_genes<'a>(held: impl IntoIterator<Item = (&'a str, &'a str)>, so: &str) {
@@ -117,18 +142,14 @@ pub fn say_who_lacks_genes<'a>(held: impl IntoIterator<Item = (&'a str, &'a str)
         return;
     }
     let donors: BTreeSet<&str> = lacking.iter().map(|of| of.donor).collect();
-    let named = lacking.iter().map(|of| {
-        let (first, last) = (&of.genes[0], &of.genes[of.genes.len() - 1]);
-        format!("{}: {} from {first} to {last}", of.donor, of.genes.len())
-    });
     warn!(
-        "{} {IN_A_ROW} or more genes in a row that other donors have, next to where gene segments are joined ({}). This is what is left of a locus in B cells, which lose the genes between those they join. If the DNA is that of a B cell line (the lymphoblastoid lines of the 1000 Genomes Project are such), {so}. The guide says more under \"DNA from cell lines\"",
+        "{} {IN_A_ROW} or more genes in a row that other donors have, next to where gene segments are joined: {}. This is what is left of a locus in B cells, which lose the genes between those they join. If the DNA is that of a B cell line (the lymphoblastoid lines of the 1000 Genomes Project are such), {so}. The guide says more under \"DNA from cell lines\"",
         if donors.len() == 1 {
             "1 donor lacks".to_string()
         } else {
             format!("{} lack", counted(donors.len(), "donor", "donors"))
         },
-        some_of(named, 5),
+        by_kind_of_gene(&lacking).join("; "),
     );
 }
 
