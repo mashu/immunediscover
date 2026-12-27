@@ -696,7 +696,7 @@ cargo llvm-cov --html          # target/llvm-cov/html/index.html
 ```
 
 The number is for the Rust sources. The JavaScript of the web app has its
-own tests (`node --test web/test/`), which cover what it computes and not
+own tests (`node --test web/test/*.test.mjs`), which cover what it computes and not
 what it draws.
 
 Rust 1.89 or newer: the job `msrv` of the CI builds and tests with

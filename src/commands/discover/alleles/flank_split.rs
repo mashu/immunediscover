@@ -434,6 +434,10 @@ mod tests {
             let lost = find_flank_split_alleles(&table, &thresholds).unwrap();
             assert!(lost.is_empty(), "{all:?}");
         }
+        // At both thresholds it is not too weak.
+        let table = versions(&[("D1", "G", "G*01", "seq", (5, 0.05), (10, 0.1))]);
+        let lost = find_flank_split_alleles(&table, &thresholds).unwrap();
+        assert_eq!(lost.len(), 1);
     }
 
     #[test]

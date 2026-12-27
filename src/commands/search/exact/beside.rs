@@ -258,14 +258,17 @@ mod tests {
                     // end at `apart` bases from each other.
                     let read = |bases: &str| format!("{}{bases}{}", befores[row], afters[row]);
                     let start = befores[row].len();
-                    let shows_inner = |bases: &str, inner: i64, outer: i64| {
-                        let at = |out: i64| match side {
-                            Side::After => (start + bases.len()).strict_add_signed(out as isize),
-                            Side::Before => start.strict_add_signed(-out as isize),
+                    let shows_inner = |bases: &str, inner: isize, outer: isize| {
+                        let at = |out: isize| {
+                            match side {
+                                Side::After => (start + bases.len()).checked_add_signed(out),
+                                Side::Before => start.checked_add_signed(-out),
+                            }
+                            .unwrap()
                         };
                         ends_at_inner(&read(bases), side, at(inner), at(outer))
                     };
-                    let apart = apart as i64;
+                    let apart = apart as isize;
                     // The gene, with a longer and with a shorter allele known.
                     shorter += 1;
                     missed += usize::from(!shows_inner(bases, 0, apart));

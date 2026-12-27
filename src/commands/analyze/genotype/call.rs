@@ -256,6 +256,17 @@ mod tests {
         assert_eq!(call.zygosity, Zygosity::MoreThanTwo);
     }
 
+    /// Which a table can hold that another program wrote.
+    #[test]
+    fn a_donor_without_reads_is_undecided_and_every_number_is_one() {
+        for counts in [&[][..], &[0], &[0, 0]] {
+            let call = call_genotype(&alleles(counts), at(0.1));
+            assert_eq!(call.zygosity, Zygosity::Undecided, "{counts:?}");
+            assert_eq!((call.share_1, call.share_2, call.ratio), (0.0, 0.0, 0.0));
+            assert_eq!(call.second_missed, Some(1.0));
+        }
+    }
+
     #[test]
     fn alleles_with_the_same_reads_are_ranked_by_name() {
         let call = call_genotype(&alleles(&[7, 7]), at(0.1));
