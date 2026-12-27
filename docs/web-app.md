@@ -1340,7 +1340,8 @@ stopped server left under such names is removed when the server starts
 again.
 
 A folder belongs to one server: the server holds a lock on it (the
-hidden file `.serve.lock`, with the number of its process) for as long
+hidden file `.serve.lock`, which says that it is a lock of
+immunediscover and holds the number of its process) for as long
 as it runs, and a second server started on the folder is refused before
 it touches anything, with the number of the process of the first. Stop
 that server first, or give the second another `--workdir`. The lock of a

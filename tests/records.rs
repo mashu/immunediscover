@@ -1647,7 +1647,8 @@ fn exact_with<'a>(more: &[&'a str]) -> Vec<&'a str> {
 /// before it reads, removes or writes anything, and is told the number
 /// of the process that holds the lock. A lock that a killed run left
 /// behind is taken over, whatever number it holds; a file of that name
-/// that holds no number of a process is no lock, and is left as it is.
+/// that does not say that it is a lock of immunediscover is no lock, and
+/// is left as it is, also when it holds nothing but a number.
 #[test]
 fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     let (dir, _) = demultiplexed();
@@ -1687,7 +1688,8 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     // The lock of a run that was killed. A process with its number says
     // nothing: numbers are given again, and in a container every run may
     // have the same.
-    write(at, "exact.tsv.gz.lock", &going_on);
+    let left = format!("{}\n{going_on}\n", immunediscover::io::lock::FIRST_LINE);
+    write(at, "exact.tsv.gz.lock", &left);
     let said = quiet(at, &exact_with(&["--again"]));
     assert!(
         said.contains("The alleles that were found are written to"),
@@ -1696,15 +1698,18 @@ fn a_second_run_on_one_result_is_refused_while_the_first_lasts() {
     assert!(!at.join("exact.tsv.gz.lock").exists());
     assert!(bytes(at, "exact.tsv.gz") == before["exact.tsv.gz"]);
 
-    // A file of the user's under the name of the lock.
-    write(at, "exact.tsv.gz.lock", "my notes\n");
-    let before = folder(at);
-    let said = refused_with(1, at, &exact_with(&["--again"]));
-    assert!(
-        said.starts_with("error: exact.tsv.gz.lock: while the result exact.tsv.gz is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover. Move it away, or choose another name for the result"),
-        "{said}"
-    );
-    assert_untouched(at, &before, &said);
+    // A file of the user's under the name of the lock, also one that
+    // holds the number of a process that is gone.
+    for content in ["my notes\n", "4294967294\n"] {
+        write(at, "exact.tsv.gz.lock", content);
+        let before = folder(at);
+        let said = refused_with(1, at, &exact_with(&["--again"]));
+        assert!(
+            said.starts_with("error: exact.tsv.gz.lock: while the result exact.tsv.gz is written, the run keeps its lock under this name, and what lies there is no lock of immunediscover. Move it away, or choose another name for the result"),
+            "{said}"
+        );
+        assert_untouched(at, &before, &said);
+    }
 }
 
 /// A result may be given under the name of a link, and is written to the

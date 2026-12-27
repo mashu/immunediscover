@@ -9,10 +9,12 @@
 //! which would fail for the runs of another user, of another container
 //! and of another computer on a shared disk.
 //!
-//! The file holds the number of the process, for the message to a second
-//! run that is refused. A file of that name that holds no process number
-//! is no lock: it is left as it is, and the run is refused. The file is
-//! removed when the value is dropped.
+//! The file says on its first line what it is ([`FIRST_LINE`]), and holds
+//! the number of the process on the second, for the message to a second
+//! run that is refused. A file of that name that does not begin so is no
+//! lock, also when it holds nothing but a number: it is the user's, it
+//! is left as it is, and the run is refused. The file is removed when
+//! the value is dropped.
 //!
 //! On a file system that knows no locks the file itself is the lock: the
 //! run that makes it holds it, and one that finds it is refused, also
@@ -27,6 +29,10 @@ use std::io::{self, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
+
+/// The first line of every lock: what the file is, for whoever finds it.
+pub const FIRST_LINE: &str =
+    "A lock of immunediscover: the process below works on what it locks, and removes it when it ends.";
 
 /// How often a lock is tried whose file is removed while it is taken.
 /// Chosen: every try but the last means that another run ended in the
@@ -46,7 +52,8 @@ pub struct Lock {
 pub enum Refused {
     /// Another process holds it: its number, where the lock says it.
     Held(Option<u32>),
-    /// The file of that name is no lock: it holds no process number.
+    /// The file of that name is no lock: it does not begin with
+    /// [`FIRST_LINE`].
     NoLock,
     /// The file could not be made or read.
     Failed(Error),
@@ -54,25 +61,37 @@ pub enum Refused {
 
 /// What a file under the name of a lock holds.
 enum Holds {
-    /// The number of a process.
+    /// A lock, with the number of its process.
     Process(u32),
-    /// Nothing: a process that took the lock has not written its number
-    /// yet, or was stopped before it did.
+    /// Nothing yet, or the beginning of the first line: a process that
+    /// took the lock has not written it yet, or was stopped before it
+    /// did.
     Nothing,
+    /// Only a number: the lock of a version before 0.17.0, or a file of
+    /// the user's.
+    Number(u32),
     /// Something that no lock holds.
     Else,
 }
 
 fn what_it_holds(file: &mut File) -> io::Result<Holds> {
-    /// More than the longest process number and a line end.
-    const LOOKED_AT: u64 = 32;
+    /// More than the first line, the longest process number and a line
+    /// end.
+    const LOOKED_AT: usize = FIRST_LINE.len() + 32;
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
-    file.take(LOOKED_AT).read_to_end(&mut bytes)?;
+    file.take(LOOKED_AT as u64).read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes);
-    Ok(match text.trim() {
-        "" if bytes.len() < LOOKED_AT as usize => Holds::Nothing,
-        number => number.parse().map_or(Holds::Else, Holds::Process),
+    let lines = format!("{FIRST_LINE}\n");
+    if lines.starts_with(text.as_ref()) {
+        return Ok(Holds::Nothing);
+    }
+    let number = |text: &str| text.trim_end_matches('\n').parse::<u32>().ok();
+    Ok(match text.strip_prefix(&lines) {
+        Some(rest) if rest.trim().is_empty() => Holds::Nothing,
+        Some(rest) => number(rest).map_or(Holds::Else, Holds::Process),
+        None if bytes.len() < LOOKED_AT => number(&text).map_or(Holds::Else, Holds::Number),
+        None => Holds::Else,
     })
 }
 
@@ -171,10 +190,13 @@ impl Lock {
             };
             let tried = try_lock(&lock.file);
             let holds = what_it_holds(&mut lock.file).map_err(failed)?;
-            let owner = match holds {
-                Holds::Process(owner) => Some(owner),
-                Holds::Nothing => None,
-                Holds::Else => return Err(Refused::NoLock),
+            let owner = match (holds, &tried) {
+                (Holds::Process(owner), _) => Some(owner),
+                (Holds::Nothing, _) => None,
+                // Held by a run of an earlier version: its number, for
+                // the message. One that nobody holds may be the user's.
+                (Holds::Number(owner), Tried::Held) => Some(owner),
+                (Holds::Number(_) | Holds::Else, _) => return Err(Refused::NoLock),
             };
             match tried {
                 Tried::Held => return Err(Refused::Held(owner)),
@@ -211,7 +233,8 @@ impl Lock {
         let file = &mut self._held;
         file.set_len(0)?;
         file.seek(SeekFrom::Start(0))?;
-        write!(file, "{}", crate::platform::process_id())?;
+        let lines = format!("{FIRST_LINE}\n{}\n", crate::platform::process_id());
+        file.write_all(lines.as_bytes())?;
         file.flush()
     }
 
@@ -242,7 +265,9 @@ mod tests {
     use super::*;
 
     fn number_in(path: &Path) -> String {
-        std::fs::read_to_string(path).unwrap()
+        let lines = std::fs::read_to_string(path).unwrap();
+        let number = lines.strip_prefix(&format!("{FIRST_LINE}\n")).unwrap();
+        number.strip_suffix('\n').unwrap().to_string()
     }
 
     #[test]
@@ -266,13 +291,20 @@ mod tests {
 
     /// What is left of a run that was killed is locked by nobody, also
     /// when a process has its number again (in a container every run may
-    /// be process 1).
+    /// be process 1). So is a lock that was cut off before it said what
+    /// it is.
     #[test]
     fn a_lock_left_behind_is_taken_over_whatever_number_it_holds() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.lock");
         let own = crate::platform::process_id().to_string();
-        for left in ["4294967294", "1", own.as_str(), ""] {
+        let first = format!("{FIRST_LINE}\n");
+        let left: Vec<String> = ["4294967294", "1", own.as_str(), ""]
+            .iter()
+            .map(|number| format!("{first}{number}\n"))
+            .chain(["", &first[..10], &first].map(String::from))
+            .collect();
+        for left in &left {
             std::fs::write(&path, left).unwrap();
             let lock = Lock::take(&path).unwrap();
             assert_eq!(number_in(&path), own, "{left}");
@@ -281,15 +313,29 @@ mod tests {
         }
     }
 
+    /// A file of the user's under the name of a lock is left as it is,
+    /// also when it holds nothing but the number of a process that is
+    /// gone, as the locks of versions before 0.17.0 did.
     #[test]
-    fn a_file_that_holds_no_process_number_is_no_lock() {
+    fn a_file_that_does_not_say_that_it_is_a_lock_is_no_lock() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x.lock");
         let blanks = " ".repeat(100);
-        for content in ["my notes\n", "12 apples", blanks.as_str()] {
+        let other = format!("{FIRST_LINE}\nmy notes\n");
+        for content in [
+            "my notes\n",
+            "12 apples",
+            blanks.as_str(),
+            "4294967294",
+            "4294967294\n",
+            other.as_str(),
+        ] {
             std::fs::write(&path, content).unwrap();
-            assert!(matches!(Lock::take(&path), Err(Refused::NoLock)));
-            assert_eq!(number_in(&path), content);
+            assert!(
+                matches!(Lock::take(&path), Err(Refused::NoLock)),
+                "{content}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
         }
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -309,7 +355,7 @@ mod tests {
         let holding = AtomicUsize::new(0);
         let taken = AtomicUsize::new(0);
         for _ in 0..ROUNDS {
-            std::fs::write(&path, "4294967294").unwrap();
+            std::fs::write(&path, format!("{FIRST_LINE}\n4294967294\n")).unwrap();
             let start = std::sync::Barrier::new(RUNS);
             std::thread::scope(|scope| {
                 for _ in 0..RUNS {
