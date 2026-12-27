@@ -351,6 +351,46 @@ fn every_file_a_step_writes_is_in_its_record() {
     assert!(bytes(at, "demux.tsv.wells.tsv") == wells);
 }
 
+/// A command whose arguments name the same files is the same command,
+/// however the names are spelt: `demux.tsv` and `demux.tsv.gz` are one
+/// result, `./plate.fastq` and `plate.fastq` one file. Another file, be
+/// it a copy, is another command.
+#[test]
+fn the_same_files_under_other_names_are_the_same_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    plate_with_a_read_left_over(at);
+    std::fs::create_dir(at.join("below")).unwrap();
+    let demultiplex = |names: [&str; 3]| {
+        let arguments: Vec<&str> = DEMULTIPLEX[..2].iter().copied().chain(names).collect();
+        printed(&run(at, &arguments))
+    };
+    assert!(!demultiplex(["plate.fastq", "indices.tsv", "demux.tsv"]).contains("already there"));
+    for names in [
+        ["plate.fastq", "indices.tsv", "demux.tsv.gz"],
+        ["./plate.fastq", "./indices.tsv", "./demux.tsv"],
+        [
+            "below/../plate.fastq",
+            "indices.tsv",
+            "below/../demux.tsv.gz",
+        ],
+    ] {
+        let said = demultiplex(names);
+        assert!(said.contains("are already there"), "{names:?}: {said}");
+    }
+    std::fs::copy(at.join("indices.tsv"), at.join("sheet.tsv")).unwrap();
+    for names in [
+        ["plate.fastq", "sheet.tsv", "demux.tsv"],
+        ["plate.fastq", "indices.tsv", "demux.tsv.gz"],
+    ] {
+        let said = demultiplex(names);
+        assert!(
+            said.contains("the command or its settings are other ones"),
+            "{names:?}: {said}"
+        );
+    }
+}
+
 /// A second result named by an option is in the record as well, and the
 /// command is not done while it is missing. Two results cannot have one
 /// name. A command that stops with an error leaves no record.

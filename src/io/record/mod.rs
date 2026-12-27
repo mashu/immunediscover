@@ -57,7 +57,10 @@
 //! settings, every file the command has named or opened so far is in it,
 //! and every file it lists as read or written is still the same bytes,
 //! the result is already there and the command stops without computing
-//! anything ([`Error::AlreadyDone`]). `--again` computes it anew. A run
+//! anything ([`Error::AlreadyDone`]). An argument that names a file of
+//! the run is the same where the record names that file otherwise
+//! (`./a.tsv` and `a.tsv`; the name of a result and the file it is
+//! written to). `--again` computes it anew. A run
 //! that read standard input, or anything else that cannot be read a
 //! second time, is never taken for the same run.
 //!
@@ -184,6 +187,8 @@ struct Run {
     program: String,
     /// The command with its settings, as in the record.
     command: String,
+    /// Its arguments, one by one.
+    words: Vec<String>,
     again: bool,
     /// The log of the run.
     log: Option<PathBuf>,
@@ -251,13 +256,15 @@ fn program_line(version: &str) -> String {
 
 impl Run {
     fn new(version: &str, arguments: &[String], log: Option<&Path>, again: bool) -> Self {
+        let words: Vec<String> = settings(arguments).into_iter().map(String::from).collect();
         Run {
             program: program_line(version),
-            command: settings(arguments)
+            command: words
                 .iter()
                 .map(|argument| shell_quoted(argument))
                 .collect::<Vec<_>>()
                 .join(" "),
+            words,
             again,
             log: log.map(Path::to_path_buf),
             inputs: Vec::new(),

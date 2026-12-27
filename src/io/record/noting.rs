@@ -412,7 +412,7 @@ impl Run {
         if recorded.placing {
             return Some("it was stopped while it put its files in place".to_string());
         }
-        if recorded.command != self.command {
+        if !self.is_command_of(recorded) {
             return Some("the command or its settings are other ones".to_string());
         }
         if recorded.wrote.is_empty() {
@@ -455,6 +455,51 @@ impl Run {
                 Now::Changed => Some(format!("{name} has changed")),
                 Now::Gone => Some(format!("{name} is not there any more")),
             })
+    }
+
+    /// Whether the record is of this command with these settings. An
+    /// argument that names a file of this run is the same where the
+    /// record names that file otherwise: `./demux.tsv` and `demux.tsv`,
+    /// or, for a result that is written compressed, `demux.tsv` and
+    /// `demux.tsv.gz`. The record was written in this folder, so its
+    /// names lead where they led then.
+    pub(super) fn is_command_of(&self, recorded: &Recorded) -> bool {
+        if recorded.command == self.command {
+            return true;
+        }
+        let Some(theirs) = run_log::shell_words(&recorded.command) else {
+            return false;
+        };
+        theirs.len() == self.words.len()
+            && self
+                .words
+                .iter()
+                .zip(&theirs)
+                .all(|(ours, theirs)| ours == theirs || self.name_one_file(ours, theirs))
+    }
+
+    /// Whether the argument `ours` names a file this run reads or a
+    /// result it writes, and `theirs` names that file as well. The value
+    /// of an option is taken from `--option=value`.
+    fn name_one_file<'a>(&self, ours: &'a str, theirs: &'a str) -> bool {
+        let split = |word: &'a str| -> (&'a str, &'a str) {
+            match word.split_once('=') {
+                Some((option, value)) if option.starts_with('-') => (option, value),
+                _ => ("", word),
+            }
+        };
+        let ((option, ours), (their_option, theirs)) = (split(ours), split(theirs));
+        if option != their_option {
+            return false;
+        }
+        let [ours, theirs] = [ours, theirs].map(|name| place_of(Path::new(name)));
+        let read = self
+            .inputs
+            .iter()
+            .any(|input| input.declared && input.place == ours && input.place == theirs);
+        read || self.results.iter().any(|(named, written)| {
+            [named, written].contains(&&ours) && [named, written].contains(&&theirs)
+        })
     }
 
     /// Note that the run begins to write the result `name`: a file it

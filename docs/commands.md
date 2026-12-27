@@ -138,7 +138,10 @@ The result counts as already there when all of this holds:
   moved as a whole keeps its records);
 - the command and its settings are the same (`--log`, `--no-log`,
   `--no-plot` and `--color` are no settings: they leave the result as it
-  is);
+  is). A file is the same however it is named: `./demux.tsv.gz` and
+  `demux.tsv.gz` are one file, and `demux.tsv` and `demux.tsv.gz` are
+  one result of `preprocess demultiplex`, which names its files after
+  OUTPUT without `.gz`;
 - every file the command reads is in the record and holds the same bytes
   as then;
 - every file the command wrote is still there and holds the same bytes.
