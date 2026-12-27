@@ -55,7 +55,7 @@ fn family(gene: &Gene) -> &str {
 fn reported(genes: &[Gene], is_known: &dyn Fn(&Gene) -> bool, others: &[&str]) -> BTreeSet<String> {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut reads = String::from("well\tdonor\tname\tgenomic_sequence\n");
     let all = (genes.iter().map(|gene| gene.read.as_str())).chain(others.iter().copied());
     for (number, read) in all.enumerate() {
         for copy in 0..10 {

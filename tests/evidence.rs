@@ -134,7 +134,7 @@ fn a_common_allele_outside_the_database_does_not_double_the_copies_of_its_gene()
     let new = substitute(&genes[1].alleles[0], 100);
     let mut reads = Reads::new();
     for well in 1..=24 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for (g, gene) in genes.iter().enumerate() {
             let (first, second) = (&gene.alleles[0], &gene.alleles[1]);
             let carried = if g == 1 {
@@ -149,7 +149,7 @@ fn a_common_allele_outside_the_database_does_not_double_the_copies_of_its_gene()
                 [first, first]
             };
             for copy in carried {
-                reads.add(well, &case, &gene.read(copy), 30);
+                reads.add(well, &donor, &gene.read(copy), 30);
             }
         }
     }
@@ -168,9 +168,9 @@ fn a_common_allele_outside_the_database_does_not_double_the_copies_of_its_gene()
         ],
     );
     let found = rows_of(&table(dir.path().join("found.tsv.gz")));
-    let copies = |case: &str, sequence: &str| -> f64 {
+    let copies = |donor: &str, sequence: &str| -> f64 {
         number(
-            row_with(&found, &[("case", case), ("sequence", sequence)]),
+            row_with(&found, &[("donor", donor), ("sequence", sequence)]),
             "copies",
         )
     };
@@ -187,7 +187,7 @@ fn a_common_allele_outside_the_database_does_not_double_the_copies_of_its_gene()
     assert_eq!(copies("D01", &genes[0].alleles[0]), 2.0);
     assert_eq!(copies("D03", &genes[0].alleles[1]), 1.0);
     // It is a sequence outside the database all the same.
-    let row = row_with(&found, &[("case", "D01"), ("sequence", &new)]);
+    let row = row_with(&found, &[("donor", "D01"), ("sequence", &new)]);
     assert_eq!(row["db_distance"], "1");
     assert_eq!(row["gene"], "IGHV2-1");
 }
@@ -206,7 +206,7 @@ fn a_gene_that_most_chromosomes_lack_is_counted_in_single_copies() {
         .collect();
     let mut reads = Reads::new();
     for well in 1..=48 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for (g, gene) in genes.iter().enumerate() {
             let (first, second) = (&gene.alleles[0], &gene.alleles[1]);
             let carried: Vec<&String> = match (g, well) {
@@ -220,7 +220,7 @@ fn a_gene_that_most_chromosomes_lack_is_counted_in_single_copies() {
             };
             // The wells differ a little in depth, as wells do.
             for copy in carried {
-                reads.add(well, &case, &gene.read(copy), 36 + 2 * (well % 5));
+                reads.add(well, &donor, &gene.read(copy), 36 + 2 * (well % 5));
             }
         }
     }
@@ -239,15 +239,15 @@ fn a_gene_that_most_chromosomes_lack_is_counted_in_single_copies() {
         ],
     );
     let found = rows_of(&table(dir.path().join("found.tsv.gz")));
-    let copies = |case: &str, sequence: &str| -> f64 {
+    let copies = |donor: &str, sequence: &str| -> f64 {
         number(
-            row_with(&found, &[("case", case), ("sequence", sequence)]),
+            row_with(&found, &[("donor", donor), ("sequence", sequence)]),
             "copies",
         )
     };
     let near = |found: f64, wanted: f64| (found - wanted).abs() <= 0.15 * wanted;
     let (first, second) = (&genes[1].alleles[0], &genes[1].alleles[1]);
-    for (case, allele, wanted) in [
+    for (donor, allele, wanted) in [
         ("D18", first, 1.0),
         ("D40", second, 1.0),
         ("D41", first, 2.0),
@@ -257,8 +257,8 @@ fn a_gene_that_most_chromosomes_lack_is_counted_in_single_copies() {
         ("D03", &genes[0].alleles[0], 1.0),
         ("D01", &genes[0].alleles[0], 2.0),
     ] {
-        let written = copies(case, allele);
-        assert!(near(written, wanted), "{case}: {written} for {wanted}");
+        let written = copies(donor, allele);
+        assert!(near(written, wanted), "{donor}: {written} for {wanted}");
     }
 }
 
@@ -302,7 +302,7 @@ fn a_few_stray_reads_in_a_nearly_empty_well_are_no_copy_and_no_carrier() {
             "1",
             "--min-ratio",
             "0",
-            "--min-case-median-ratio",
+            "--min-donor-median-ratio",
             "0",
             "--min-allele-median-ratio",
             "0",
@@ -311,13 +311,13 @@ fn a_few_stray_reads_in_a_nearly_empty_well_are_no_copy_and_no_carrier() {
         ],
     );
     let found = rows_of(&table(dir.path().join("exact.tsv.gz")));
-    let stray = row_with(&found, &[("case", "D11")]);
+    let stray = row_with(&found, &[("donor", "D11")]);
     assert_eq!(stray["count"], "2");
     assert_eq!(stray["copies"], "", "two reads are no measure of a copy");
     // Eleven donors show the allele, ten carry it.
     assert_eq!(stray["donors_seen"], "11");
     assert_eq!(stray["carriers"], "10");
-    let full = row_with(&found, &[("case", "D01"), ("gene", "IGHV1-1")]);
+    let full = row_with(&found, &[("donor", "D01"), ("gene", "IGHV1-1")]);
     assert_eq!(number(full, "copies"), 2.0);
     assert_eq!(full["carriers"], "10");
 }
@@ -340,15 +340,25 @@ fn plate_with_shallow_wells(
     ];
     let mut reads = Reads::new();
     for well in 1..=deep + shallow {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         let depth = if well <= deep { 60 } else { 8 };
-        reads.add(well, &case, &genes[0].read(&genes[0].alleles[0]), depth);
-        reads.add(well, &case, &genes[2].read(&genes[2].alleles[0]), depth);
+        reads.add(well, &donor, &genes[0].read(&genes[0].alleles[0]), depth);
+        reads.add(well, &donor, &genes[2].read(&genes[2].alleles[0]), depth);
         if well <= 6 {
-            reads.add(well, &case, &genes[1].read(&genes[1].alleles[0]), depth / 2);
-            reads.add(well, &case, &genes[1].read(&genes[1].alleles[1]), depth / 2);
+            reads.add(
+                well,
+                &donor,
+                &genes[1].read(&genes[1].alleles[0]),
+                depth / 2,
+            );
+            reads.add(
+                well,
+                &donor,
+                &genes[1].read(&genes[1].alleles[1]),
+                depth / 2,
+            );
         } else {
-            reads.add(well, &case, &genes[1].read(&genes[1].alleles[0]), depth);
+            reads.add(well, &donor, &genes[1].read(&genes[1].alleles[0]), depth);
         }
     }
     reads.write(dir.path());
@@ -367,7 +377,7 @@ fn plate_with_shallow_wells(
             "1",
             "--min-ratio",
             "0",
-            "--min-case-median-ratio",
+            "--min-donor-median-ratio",
             "0",
             "--min-allele-median-ratio",
             "0",
@@ -388,16 +398,16 @@ fn plate_with_shallow_wells(
 fn an_allele_that_every_donor_holds_does_not_segregate_because_some_wells_are_shallow() {
     let (said, found) = plate_with_shallow_wells(24, 3);
     assert!(said.contains("3 of 27 wells have too few reads"), "{said}");
-    for case in ["D01", "D12", "D25"] {
-        let everywhere = row_with(&found, &[("case", case), ("gene", "IGHV1-1")]);
-        assert_eq!(everywhere["donors_seen"], "27", "{case}");
-        assert_eq!(everywhere["carriers"], "24", "{case}");
-        assert_eq!(everywhere["segregates"], "false", "{case}");
+    for donor in ["D01", "D12", "D25"] {
+        let everywhere = row_with(&found, &[("donor", donor), ("gene", "IGHV1-1")]);
+        assert_eq!(everywhere["donors_seen"], "27", "{donor}");
+        assert_eq!(everywhere["carriers"], "24", "{donor}");
+        assert_eq!(everywhere["segregates"], "false", "{donor}");
     }
-    let shallow = row_with(&found, &[("case", "D25"), ("gene", "IGHV1-1")]);
+    let shallow = row_with(&found, &[("donor", "D25"), ("gene", "IGHV1-1")]);
     assert_eq!(shallow["copies"], "");
     // An allele that six of the donors carry segregates as before.
-    let rare = row_with(&found, &[("case", "D01"), ("allele_name", "IGHV2-1*02")]);
+    let rare = row_with(&found, &[("donor", "D01"), ("allele_name", "IGHV2-1*02")]);
     assert_eq!(rare["carriers"], "6");
     assert_eq!(rare["segregates"], "true");
 
@@ -429,18 +439,18 @@ fn a_donor_in_two_wells_is_seen_once_and_carries_once() {
     for well in 1..=13 {
         // Wells 1 and 2 hold the first donor.
         let donor = if well == 1 { 1 } else { well - 1 };
-        let case = format!("D{donor:02}");
+        let donor_name = format!("D{donor:02}");
         // Thirty reads for a copy: the first donor has the known allele
         // of the first gene on one chromosome and the new one on the
         // other, everybody else the known allele on both.
         if donor == 1 {
-            reads.add(well, &case, &genes[0].read(&genes[0].alleles[0]), 30);
-            reads.add(well, &case, &genes[0].read(&new), 30);
+            reads.add(well, &donor_name, &genes[0].read(&genes[0].alleles[0]), 30);
+            reads.add(well, &donor_name, &genes[0].read(&new), 30);
         } else {
-            reads.add(well, &case, &genes[0].read(&genes[0].alleles[0]), 60);
+            reads.add(well, &donor_name, &genes[0].read(&genes[0].alleles[0]), 60);
         }
         for gene in &genes[1..] {
-            reads.add(well, &case, &gene.read(&gene.alleles[0]), 60);
+            reads.add(well, &donor_name, &gene.read(&gene.alleles[0]), 60);
         }
     }
     reads.write(dir.path());
@@ -461,7 +471,7 @@ fn a_donor_in_two_wells_is_seen_once_and_carries_once() {
     let of_new = rows_with(&found, &[("sequence", &new)]);
     assert_eq!(of_new.len(), 2, "one row for each well of the donor");
     for row in of_new {
-        assert_eq!(row["case"], "D01");
+        assert_eq!(row["donor"], "D01");
         // One donor, whatever the number of its wells.
         assert_eq!(row["donors_seen"], "1");
         assert_eq!(row["carriers"], "1");
@@ -497,17 +507,17 @@ fn a_sequence_does_not_segregate_only_when_it_is_found_nowhere_without_the_other
     let third = Locus::made(&mut rng, "IGHV3-1", 1);
     let mut reads = Reads::new();
     for donor in 1..=12 {
-        let case = format!("D{donor:02}");
+        let donor_name = format!("D{donor:02}");
         let carried: &[(usize, usize)] = match donor {
             1..=4 => &[(1, 36), (0, 30), (3, 18)],
             5..=8 => &[(0, 60)],
             _ => &[(2, 60)],
         };
         for &(allele, count) in carried {
-            reads.add(donor, &case, &gene.read(&gene.alleles[allele]), count);
+            reads.add(donor, &donor_name, &gene.read(&gene.alleles[allele]), count);
         }
-        reads.add(donor, &case, &other.read(&other.alleles[0]), 60);
-        reads.add(donor, &case, &third.read(&third.alleles[0]), 60);
+        reads.add(donor, &donor_name, &other.read(&other.alleles[0]), 60);
+        reads.add(donor, &donor_name, &third.read(&third.alleles[0]), 60);
     }
     reads.write(dir.path());
     write_database(dir.path(), &[gene, other, third]);
@@ -524,24 +534,24 @@ fn a_sequence_does_not_segregate_only_when_it_is_found_nowhere_without_the_other
         ],
     );
     let found = rows_of(&table(dir.path().join("exact.tsv.gz")));
-    let segregates = |case: &str, allele: &str| -> String {
-        row_with(&found, &[("case", case), ("allele_name", allele)])["segregates"].clone()
+    let segregates = |donor: &str, allele: &str| -> String {
+        row_with(&found, &[("donor", donor), ("allele_name", allele)])["segregates"].clone()
     };
-    for case in ["D01", "D02", "D03", "D04"] {
+    for donor in ["D01", "D02", "D03", "D04"] {
         // The common allele has the same share of the rare one in all
         // four donors, but four other donors carry it without the rare
         // one: it is an allele of its own.
-        assert_eq!(segregates(case, "IGHV1-1*01"), "true", "{case}");
-        assert_eq!(segregates(case, "IGHV1-1*02"), "true", "{case}");
+        assert_eq!(segregates(donor, "IGHV1-1*01"), "true", "{donor}");
+        assert_eq!(segregates(donor, "IGHV1-1*02"), "true", "{donor}");
         // The one that is only ever found beside the rare allele, at
         // the same share of it, is not shown to be one.
-        assert_eq!(segregates(case, "IGHV1-1*04"), "false", "{case}");
+        assert_eq!(segregates(donor, "IGHV1-1*04"), "false", "{donor}");
     }
     assert_eq!(segregates("D05", "IGHV1-1*01"), "true");
     assert_eq!(segregates("D09", "IGHV1-1*03"), "true");
     // The gene every donor carries does not segregate.
     assert_eq!(segregates("D01", "IGHV2-1*01"), "false");
-    let common = row_with(&found, &[("case", "D01"), ("allele_name", "IGHV1-1*01")]);
+    let common = row_with(&found, &[("donor", "D01"), ("allele_name", "IGHV1-1*01")]);
     assert_eq!(
         (common["donors_seen"].as_str(), common["carriers"].as_str()),
         ("8", "8")

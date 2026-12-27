@@ -4,7 +4,7 @@
 
 export const COLUMN_MEANING = {
   well: "Well of the plate: the row number of the donor in the index sheet.",
-  case: "Donor identifier, as given in the index sheet.",
+  donor: "Donor identifier, as given in the index sheet.",
   gene: "Gene of the sequence: the part of the name of `nearest_allele` before `*`.",
   allele_name: "Name of the sequence. The name of the database allele if the sequence is one; otherwise the name of the nearest allele followed by `_S` and four digits worked out from the bases of the sequence (`IGHV1-69*01_S1234`). The same sequence has the same name in every donor and command of a run, and in other runs unless another sequence named after the same allele draws the same digits (names across runs): across runs, `sequence` identifies an allele, the name labels it.",
   nearest_allele: "The database allele the sequence is nearest to: the one with the fewest substituted, inserted and deleted bases beside it. Of several alleles that are equally near, the one that stands first in the FASTA file: the order of the file decides such a tie, and with it the name of a new sequence. In `discover alleles`, where the reads show that a new sequence lies in another gene, the nearest allele of that gene (how). Equal to `allele_name` for a database allele.",
@@ -18,16 +18,16 @@ export const COLUMN_MEANING = {
   full_ratio: "`full_count` divided by the largest `full_count` of the same gene in the donor.",
   flank_index: "Rank of this version of the neighbouring bases among the versions of the sequence in the donor: 1 has the most reads.",
   gene_count: "Reads of the gene in this donor: `count` summed over its sequences.",
-  case_count: "Reads of all genes in this donor: `count` summed over its sequences in the table. With `--gene-prefix` of `search exact`, only the genes whose name starts with that text are summed: the reads of control genes are not counted among the reads of a donor.",
+  donor_count: "Reads of all genes in this donor: `count` summed over its sequences in the table. With `--gene-prefix` of `search exact`, only the genes whose name starts with that text are summed: the reads of control genes are not counted among the reads of a donor.",
   allele_share_of_gene: "`count` divided by `gene_count`: the share of the gene's reads in this donor that belong to this sequence. About 0.5 for each allele of a heterozygous donor, 1 for a homozygous one.",
-  allele_share_of_case: "`count` divided by `case_count`: the reads of the sequence as a share of all the donor's reads. For a control gene, its reads beside the donor's reads, which it is not a part of. Empty when `case_count` is 0: a donor in which only control genes were found.",
-  gene_share_of_case: "`gene_count` divided by `case_count`: the reads of the gene as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. For a control gene and for a donor with a `case_count` of 0 as in `allele_share_of_case`.",
-  cross_case_median_count: "What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor.",
-  cross_case_median_allele_count: "The median `count` of this sequence in the donors that have it.",
-  cross_case_median_gene_count: "What is usual on the plate for the gene: the median `gene_count` over the donors that have the gene, each donor once, however many of its alleles the donor has.",
-  case_to_cross_case_median_ratio: "`case_count` divided by its median over the donors with such reads, each donor once: how many reads this donor has beside what is usual on the plate. Far below 1 is a well that is all but empty.",
-  allele_to_cross_case_median_ratio: "`allele_share_of_case` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is.",
-  gene_to_cross_case_median_ratio: "`gene_share_of_case` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is.",
+  allele_share_of_donor: "`count` divided by `donor_count`: the reads of the sequence as a share of all the donor's reads. For a control gene, its reads beside the donor's reads, which it is not a part of. Empty when `donor_count` is 0: a donor in which only control genes were found.",
+  gene_share_of_donor: "`gene_count` divided by `donor_count`: the reads of the gene as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. For a control gene and for a donor with a `donor_count` of 0 as in `allele_share_of_donor`.",
+  cross_donor_median_count: "What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor.",
+  cross_donor_median_allele_count: "The median `count` of this sequence in the donors that have it.",
+  cross_donor_median_gene_count: "What is usual on the plate for the gene: the median `gene_count` over the donors that have the gene, each donor once, however many of its alleles the donor has.",
+  donor_to_cross_donor_median_ratio: "`donor_count` divided by its median over the donors with such reads, each donor once: how many reads this donor has beside what is usual on the plate. Far below 1 is a well that is all but empty.",
+  allele_to_cross_donor_median_ratio: "`allele_share_of_donor` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is.",
+  gene_to_cross_donor_median_ratio: "`gene_share_of_donor` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is.",
   allele_few_reads: "`true` when the allele is one of the alleles with few reads of the well: at least three reads, and less than half the reads of the allele of the same gene with the most reads in the well.",
   donor_alleles_few_reads: "How many alleles with few reads the well has, those that are not in the table included. The same in every row of the well.",
   donor_spill_log10_ratio: "How many times likelier it is to find what the well shows when some of its reads came from one other well than when none did, for the likeliest other well, as a power of ten: 6 stands for a million times, 0 for as likely, and below 0 no other well explains it better than none. The same in every row of the well, also of one that is not marked. Empty when no other well carries an allele that could show in few reads here.",
@@ -79,3 +79,30 @@ export const COLUMN_MEANING = {
   genome_other_distance: "Bases that differ between the sequence and the genome at the place of `genome_other_position`. The more there are beside `genome_distance`, the surer the first place; equal when the genome holds the sequence in both.",
   genome_other_unread: "Bases at the place of `genome_other_position` of which nothing can be said, as in `genome_unread`.",
 };
+
+// The columns and options that were renamed in RENAMED_IN, by their name
+// before and after (the section "Names of earlier versions"). The program
+// has the same lists (src/renamed.rs); a test holds them together.
+export const RENAMED_IN = "0.17.0";
+
+export const RENAMED_COLUMNS = [
+  ["case", "donor"],
+  ["case_count", "donor_count"],
+  ["allele_share_of_case", "allele_share_of_donor"],
+  ["gene_share_of_case", "gene_share_of_donor"],
+  ["cross_case_median_count", "cross_donor_median_count"],
+  ["cross_case_median_allele_count", "cross_donor_median_allele_count"],
+  ["cross_case_median_gene_count", "cross_donor_median_gene_count"],
+  ["allele_to_cross_case_median_ratio", "allele_to_cross_donor_median_ratio"],
+  ["gene_to_cross_case_median_ratio", "gene_to_cross_donor_median_ratio"],
+  ["case_to_cross_case_median_ratio", "donor_to_cross_donor_median_ratio"],
+  ["other_case", "other_donor"],
+];
+
+export const RENAMED_OPTIONS = [
+  ["--case-column", "--donor-column"],
+  ["--case-pattern", "--donor-pattern"],
+  ["--min-cases", "--min-donors"],
+  ["--min-case-median-ratio", "--min-donor-median-ratio"],
+  ["--workdir", "--work-dir"],
+];

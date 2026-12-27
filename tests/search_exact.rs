@@ -20,7 +20,7 @@ use common::*;
 /// A table of reads from (well, donor, read); the reads are named in
 /// their order.
 fn write_reads_without_errors(path: &Path, reads: &[(usize, &str, String)]) {
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut text = String::from("well\tdonor\tname\tgenomic_sequence\n");
     for (number, (well, donor, read)) in reads.iter().enumerate() {
         let _ = writeln!(text, "{well}\t{donor}\tread{number}\t{read}");
     }
@@ -381,7 +381,7 @@ fn se3_a_reference_changes_neither_the_rows_nor_their_order() {
     let order = |frame: &Frame| -> Vec<String> {
         rows_of(frame)
             .iter()
-            .map(|row| format!("{} {} {}", row["case"], row["allele_name"], row["well"]))
+            .map(|row| format!("{} {} {}", row["donor"], row["allele_name"], row["well"]))
             .collect()
     };
     let (plain, _) = exact_with_options(dir.path(), &[]);
@@ -942,7 +942,7 @@ fn a_read_counts_for_the_longest_allele_at_a_place_and_not_for_those_inside_it()
     write_reads(&dir.path().join("reads.tsv"), &reads);
 
     let (found, said) = exact(dir.path(), &[]);
-    let names = ["case", "allele_name", "count", "gene_count"];
+    let names = ["donor", "allele_name", "count", "gene_count"];
     assert_eq!(
         rows(&found, &names),
         texts(&[
@@ -995,7 +995,7 @@ fn a_read_counts_once_where_two_alleles_overlap() {
 
     let (found, said) = exact(dir.path(), &[]);
     assert_eq!(
-        rows(&found, &["case", "allele_name", "count", "gene_count"]),
+        rows(&found, &["donor", "allele_name", "count", "gene_count"]),
         texts(&[
             &["A", "IGHV1-1*02", "20", "20"],
             &["A", "IGHV2-2*01", "10", "10"],
@@ -1077,7 +1077,7 @@ fn a_database_with_the_headers_of_imgt_is_the_database_with_plain_names() {
     assert_eq!(
         rows(
             &expected,
-            &["case", "gene", "allele_name", "count", "ratio"]
+            &["donor", "gene", "allele_name", "count", "ratio"]
         ),
         texts(&[
             &["D01", "IGHV1-1", "IGHV1-1*01", "30", "1.0"],
@@ -1179,7 +1179,7 @@ fn a_database_of_other_genes_gives_its_rows_without_gene_prefix() {
     let (found, said) = exact(dir.path(), &[]);
     assert_eq!(found.nrows(), 6);
     assert_eq!(column(&found, "gene_count"), vec!["40"; 6]);
-    assert_eq!(column(&found, "case_count"), vec!["80"; 6]);
+    assert_eq!(column(&found, "donor_count"), vec!["80"; 6]);
     // Nothing is said about options that were not given.
     for option in ["--gene-prefix", "--allele-thresholds", "--gene-thresholds"] {
         assert!(!said.contains(option), "{option}: {said}");
@@ -1240,13 +1240,13 @@ fn control_genes_keep_their_rows_and_no_cell_is_infinite_or_not_a_number() {
 
     let (found, said) = exact(dir.path(), &["--gene-prefix", "IG"]);
     assert_eq!(found.nrows(), 12 * 3 + 1);
-    let donors: BTreeSet<String> = column(&found, "case").into_iter().collect();
+    let donors: BTreeSet<String> = column(&found, "donor").into_iter().collect();
     assert!(donors.contains("D13"));
     assert!(
         said.contains("--gene-prefix IG: 1 of 3 alleles have names that start otherwise and are taken for control genes (CTRL9*01)"),
         "{said}"
     );
-    let names = ["case", "allele_name", "count", "gene_count", "case_count"];
+    let names = ["donor", "allele_name", "count", "gene_count", "donor_count"];
     let of_donor = |donor: &str| -> Vec<Vec<String>> {
         rows(&found, &names)
             .into_iter()
@@ -1314,7 +1314,7 @@ fn the_plate_columns_are_those_of_the_rows_that_are_reported() {
         said.contains("30 of 31 rows pass --min-allele-median-ratio"),
         "{said}"
     );
-    let names = ["case", "allele_name", "count", "gene_count", "case_count"];
+    let names = ["donor", "allele_name", "count", "gene_count", "donor_count"];
     let of_donor: Vec<Vec<String>> = rows(&found, &names)
         .into_iter()
         .filter(|row| row[0] == "D07")
@@ -1328,7 +1328,7 @@ fn the_plate_columns_are_those_of_the_rows_that_are_reported() {
             &["D07", "IGHV2-2*01", "100", "100", "200"],
         ])
     );
-    let shares = rows(&found, &["case", "allele_name", "allele_share_of_gene"]);
+    let shares = rows(&found, &["donor", "allele_name", "allele_share_of_gene"]);
     for row in shares.iter().filter(|row| row[0] == "D07") {
         assert_eq!(row[2].parse::<f64>().unwrap(), 1.0, "{row:?}");
     }
@@ -1381,7 +1381,7 @@ fn a_well_with_few_reads_keeps_its_alleles_and_one_all_but_empty_is_named() {
         "0.1",
     ];
     let of = |donor: &str, found: &Frame| -> Vec<Vec<String>> {
-        rows(found, &["case", "allele_name", "count"])
+        rows(found, &["donor", "allele_name", "count"])
             .into_iter()
             .filter(|row| row[0] == donor)
             .collect()
@@ -1402,7 +1402,7 @@ fn a_well_with_few_reads_keeps_its_alleles_and_one_all_but_empty_is_named() {
     );
     // With 0 every well is reported.
     let mut every_well = limits.to_vec();
-    every_well.extend(["--min-case-median-ratio", "0"]);
+    every_well.extend(["--min-donor-median-ratio", "0"]);
     let (found, said) = exact(dir.path(), &every_well);
     assert_eq!(of("D12", &found).len(), 3);
     assert!(!said.contains("not reported"), "{said}");
@@ -1449,7 +1449,7 @@ fn three_deep_wells_do_not_make_the_others_empty() {
         exact(dir.path(), &["--min-count", "5"])
     };
     let (found, said) = plate(25, 20, 20);
-    assert_eq!(rows(&found, &["case"]).len(), 30 * 4, "{said}");
+    assert_eq!(rows(&found, &["donor"]).len(), 30 * 4, "{said}");
     assert!(!said.contains("not reported"), "{said}");
     // The allele that is read less well: two copies of it in 27 donors.
     let (found, said) = plate(1, 200, 20);
@@ -1459,7 +1459,7 @@ fn three_deep_wells_do_not_make_the_others_empty() {
     assert_eq!(of_weak.len(), 27, "{said}");
     for row in &of_weak {
         assert_near(row, "copies", 2.0);
-        assert_near(row, "gene_to_cross_case_median_ratio", 1.0);
+        assert_near(row, "gene_to_cross_donor_median_ratio", 1.0);
     }
 }
 

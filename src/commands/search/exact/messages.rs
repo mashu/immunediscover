@@ -212,7 +212,7 @@ pub(super) fn gene_prefix_message(
         return Ok(None);
     }
     Ok(Some(format!(
-        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (case_count), and --min-case-median-ratio, --min-gene-median-ratio and --min-allele-median-ratio are not applied to them",
+        "--gene-prefix {prefix}: {} of {} alleles have names that start otherwise and are taken for control genes ({}). They are reported like the others, but their reads are not counted among the reads of a donor (donor_count), and --min-donor-median-ratio, --min-gene-median-ratio and --min-allele-median-ratio are not applied to them",
         outside.len(),
         db.len(),
         some_of(outside.iter().copied())

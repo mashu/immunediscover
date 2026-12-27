@@ -72,20 +72,20 @@ pub(super) struct SplitWriters {
 /// The endings of the files per donor: with and without qualities.
 const SPLIT_ENDINGS: [&str; 2] = ["fastq", "fasta"];
 
-/// The file of the reads of the donor `case` in the folder `directory`.
-pub(super) fn split_file(directory: &Path, case: &str, with_qualities: bool) -> PathBuf {
+/// The file of the reads of the donor `donor` in the folder `directory`.
+pub(super) fn split_file(directory: &Path, donor: &str, with_qualities: bool) -> PathBuf {
     let [fastq, fasta] = SPLIT_ENDINGS;
     let ending = if with_qualities { fastq } else { fasta };
-    directory.join(format!("{case}.{ending}"))
+    directory.join(format!("{donor}.{ending}"))
 }
 
 /// Why the name of a donor cannot be the name of a file, if it cannot.
-pub(super) fn not_a_file_name(case: &str) -> Option<&'static str> {
-    if case == "." || case == ".." {
+pub(super) fn not_a_file_name(donor: &str) -> Option<&'static str> {
+    if donor == "." || donor == ".." {
         Some("it is the name of a folder")
-    } else if case.contains(['/', '\\']) {
+    } else if donor.contains(['/', '\\']) {
         Some("it holds a slash")
-    } else if case.contains('\0') {
+    } else if donor.contains('\0') {
         Some("it holds a character that no file name can hold")
     } else {
         None
@@ -106,12 +106,12 @@ impl SplitWriters {
         }
     }
 
-    pub(super) fn write(&mut self, case: &str, record: &FastqRecord) -> Result<()> {
-        let (path, writer) = match self.writers.entry(case.to_string()) {
+    pub(super) fn write(&mut self, donor: &str, record: &FastqRecord) -> Result<()> {
+        let (path, writer) = match self.writers.entry(donor.to_string()) {
             Entry::Occupied(open) => open.into_mut(),
             Entry::Vacant(new) => {
                 record::makes_folder(&self.directory)?;
-                let path = split_file(&self.directory, case, self.with_qualities);
+                let path = split_file(&self.directory, donor, self.with_qualities);
                 let writer = compress::create(&path, false)?;
                 new.insert((path, writer))
             }

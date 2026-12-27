@@ -46,7 +46,7 @@ function plateOf(seed) {
   return {
     sequences: new Set(alleles.map(([, bases]) => bases)),
     files: () => [
-      new File([`well\tcase\tname\tgenomic_sequence\n${reads.join('\n')}\n`], 'reads.tsv'),
+      new File([`well\tdonor\tname\tgenomic_sequence\n${reads.join('\n')}\n`], 'reads.tsv'),
       new File([alleles.map(([name, bases]) => `>${name}\n${bases}\n`).join('')], 'v.fasta'),
     ],
   };
@@ -85,7 +85,7 @@ function addPlate({ page }, which) {
 /** Of a table of results: the plate it was computed from, by its sequences, and its donors. */
 async function whose(blob) {
   const { columns, rows } = await readTable(blob);
-  const [sequence, donor] = [columns.indexOf('sequence'), columns.indexOf('case')];
+  const [sequence, donor] = [columns.indexOf('sequence'), columns.indexOf('donor')];
   const from = Object.keys(plates).filter((which) => rows.some((row) => plates[which].sequences.has(row[sequence])));
   return `${from.join(' and ')}: ${[...new Set(rows.map((row) => row[donor]))].sort().join(' ')}`;
 }
@@ -238,7 +238,7 @@ for (const [what, leave] of [['begun', (keeping) => keeping.newAnalysis()], ['op
     assert.equal(app.keeping.question, null);
     // Changed again and still not kept, it is given up only by saying so.
     isFull = true;
-    app.page.analysis.addFiles([new File(['case\n'], 'indices.tsv')]);
+    app.page.analysis.addFiles([new File(['donor\n'], 'indices.tsv')]);
     await leave(app.keeping, id);
     assert.equal(app.page.analysis.files.has('indices.tsv'), true);
     assert.equal(await app.keeping.question.goOn(), true);
@@ -389,7 +389,7 @@ test('a file that was added under the plain name of a result is not taken for th
   const { analysis } = app.page;
   assert.equal(resultPath(analysis, 'exact'), RESULT);
   // Before, the plain name was looked for first, among all files.
-  analysis.addFiles([new File(['well\tcase\tsequence\n9\tX\tACGT\n'], 'known-alleles.tsv')], 'you');
+  analysis.addFiles([new File(['well\tdonor\tsequence\n9\tX\tACGT\n'], 'known-alleles.tsv')], 'you');
   assert.equal(resultPath(analysis, 'exact'), RESULT);
   // The next step is given the result, and so is this one when it is run again and finds its result there.
   suggestInputs(analysis);
@@ -405,7 +405,7 @@ test('a file that was added under the very name of a result does not take its pl
   await app.workflow.run('exact');
   const { analysis } = app.page;
   // The same table of another plate, under the name both have.
-  const stranger = new File(['well\tcase\tsequence\n9\tX\tACGT\n'], RESULT);
+  const stranger = new File(['well\tdonor\tsequence\n9\tX\tACGT\n'], RESULT);
   assert.deepEqual(analysis.addFiles([stranger], 'you'), ['known-alleles-added.tsv.gz']);
   assert.equal(await onPage(app), 'A: D1 D2 D3 D4');
   // Added after the result was taken away, it has the name, and is still no result of the step.
@@ -456,7 +456,7 @@ test('a name with a blank behind it is the name the program writes', async () =>
 test('a donor whose well no table names is given none', async () => {
   const app = pageOn(new MemoryFolder());
   const { analysis } = app.page;
-  analysis.addFiles([new File(['case\tgene\tallele_name\tcount\nZoe\tG1\tG1*01\t40\nAnna\tG1\tG1*01\t30\n'], 'mine.tsv')], 'you');
+  analysis.addFiles([new File(['donor\tgene\tallele_name\tcount\nZoe\tG1\tG1*01\t40\nAnna\tG1\tG1*01\t30\n'], 'mine.tsv')], 'you');
   analysis.runOf('genotype').values.input = 'mine.tsv';
   analysis.runOf('genotype').picked.add('input');
   await app.workflow.run('genotype');

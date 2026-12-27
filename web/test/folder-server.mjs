@@ -4,7 +4,7 @@
 import { isPlainName } from '../js/kept.js';
 
 /**
- * A server that keeps files as `immunediscover serve --workdir` does:
+ * A server that keeps files as `immunediscover serve --work-dir` does:
  * `ask` answers like `fetch`, `files` are what it holds, by address, and
  * `asked` what it was asked. Each part of an address is decoded once,
  * and a part that is no plain name is refused. Without `compares` it is

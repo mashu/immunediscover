@@ -37,7 +37,7 @@ use crate::frame::Frame;
 
 pub const WELL: &str = "well";
 /// The donor. Text in every table ([`DONOR_COLUMN`](crate::io::tsv::DONOR_COLUMN)).
-pub const CASE: &str = crate::io::tsv::DONOR_COLUMN;
+pub const DONOR: &str = crate::io::tsv::DONOR_COLUMN;
 pub const GENE: &str = "gene";
 /// Name of the sequence: the name of the database allele it is, or the
 /// name of the nearest one followed by `_S` and digits that stand for the
@@ -67,7 +67,7 @@ pub const NAMED_AFTER_DIFFERENCES: &str = "named_after_differences";
 /// The identity columns, in table order. A table has those that apply.
 pub const IDENTITY: [&str; 9] = [
     WELL,
-    CASE,
+    DONOR,
     GENE,
     ALLELE_NAME,
     NEAREST_ALLELE,
@@ -222,7 +222,7 @@ mod tests {
             "copies",
             "signal_log_odds",
             "ratio",
-            "case",
+            "donor",
             "gene_count",
             "sequence",
             "count",
@@ -234,7 +234,7 @@ mod tests {
             arranged(&working).unwrap().names(),
             [
                 "well",
-                "case",
+                "donor",
                 "allele_name",
                 "sequence",
                 "count",
@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn working_names_become_public_ones() {
-        let working = table(&["case", "sseqid", "scratch", "aln_qseq", "well"]);
+        let working = table(&["donor", "sseqid", "scratch", "aln_qseq", "well"]);
         let written = published(
             &working,
             &[
@@ -317,7 +317,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             written.names(),
-            ["well", "case", "nearest_allele", "sequence"]
+            ["well", "donor", "nearest_allele", "sequence"]
         );
     }
 }

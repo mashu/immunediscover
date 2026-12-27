@@ -2,7 +2,7 @@
   "about": "Lines that end with a carriage return and a line feed: the carriage return is no part of the last cell.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "allele_name",
     "count"
   ],

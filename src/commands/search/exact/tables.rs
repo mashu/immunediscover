@@ -17,7 +17,7 @@ use crate::frame::{Column, Frame};
 /// the rules that add columns to them.
 pub const COLUMNS: VariantColumns<'static> = VariantColumns {
     well: "well",
-    case: "case",
+    donor: "donor",
     gene: "gene",
     name: "db_name",
     sequence: "sequence",
@@ -34,8 +34,8 @@ pub fn border_table(border: &[BorderRow]) -> Result<Frame> {
     };
     Frame::from_columns([
         (
-            "case",
-            Column::from_strings(border.iter().map(|r| r.case.as_str())),
+            "donor",
+            Column::from_strings(border.iter().map(|r| r.donor.as_str())),
         ),
         (
             "gene",
@@ -90,7 +90,7 @@ pub(super) fn count_table(rows: &[CountRow], layout: &Layout, compared: bool) ->
     let floats = |value: fn(&CountRow) -> f64| Column::from_floats(rows.iter().map(value));
     let mut table = Frame::from_columns([
         ("well", text(|row| &row.well)),
-        ("case", text(|row| &row.case)),
+        ("donor", text(|row| &row.donor)),
         ("gene", text(|row| &row.gene)),
         ("db_name", text(|row| &row.allele)),
         ("count", ints(|row| row.count)),
@@ -122,7 +122,7 @@ pub(super) fn unfiltered_table(shown: &[Shown], layout: &Layout) -> Result<Frame
     let text = |value: fn(&Shown) -> &str| Column::from_strings(shown.iter().map(value));
     let mut table = Frame::from_columns([
         ("well", text(|shown| &shown.well)),
-        ("case", text(|shown| &shown.case)),
+        ("donor", text(|shown| &shown.donor)),
         ("db_name", text(|shown| &shown.allele)),
     ])?;
     push_parts(
@@ -148,7 +148,7 @@ pub(super) fn observations(found: &[CountRow]) -> (Vec<Observation>, Vec<Donor>)
     for row in found {
         observations.add(Row {
             well: &row.well,
-            case: &row.case,
+            donor: &row.donor,
             gene: &row.gene,
             nearest: &row.allele,
             sequence: &row.sequence,
@@ -168,7 +168,7 @@ pub(super) fn seen(rows: &[CountRow]) -> Vec<Seen> {
     rows.iter()
         .map(|row| Seen {
             well: row.well.clone(),
-            case: row.case.clone(),
+            donor: row.donor.clone(),
             gene: row.gene.clone(),
             allele: row.allele.clone(),
             count: row.count,

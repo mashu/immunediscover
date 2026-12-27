@@ -1630,11 +1630,11 @@ fn merged_reads_go_on_to_demultiplexing_with_or_without_qualities() {
     }
     std::fs::write(dir.path().join("plate_R1.fastq"), fastq(&first)).unwrap();
     std::fs::write(dir.path().join("plate_R2.fastq"), fastq(&second)).unwrap();
-    let sheet: String = std::iter::once("forward_index\treverse_index\tcase\n".to_string())
+    let sheet: String = std::iter::once("forward_index\treverse_index\tdonor\n".to_string())
         .chain(
             donors
                 .iter()
-                .map(|(case, f, r)| format!("{f}\t{r}\t{case}\n")),
+                .map(|(donor, f, r)| format!("{f}\t{r}\t{donor}\n")),
         )
         .collect();
     std::fs::write(dir.path().join("indices.tsv"), sheet).unwrap();

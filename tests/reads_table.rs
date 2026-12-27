@@ -49,7 +49,7 @@ fn a_read_whose_name_stands_twice_in_the_table_is_counted_once() {
     let (before, after) = around(&mut rng);
     write_fasta(&dir.path().join("db.fasta"), &[("IGHV1-1*01", &allele)]);
     // Twelve reads, and the same twelve once more.
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
+    let mut text = String::from("well\tdonor\tname\tgenomic_sequence\texpected_errors\n");
     for _ in 0..2 {
         for number in 0..12 {
             let _ = writeln!(text, "1\tD01\tread{number}\t{before}{allele}{after}\t0.25");
@@ -78,7 +78,7 @@ fn reads_of_two_donors_under_the_same_names_are_refused_and_no_donor_is_lost() {
     let allele = rng.sequence(60);
     let (before, after) = around(&mut rng);
     write_fasta(&dir.path().join("db.fasta"), &[("IGHV1-1*01", &allele)]);
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\texpected_errors\n");
+    let mut text = String::from("well\tdonor\tname\tgenomic_sequence\texpected_errors\n");
     for (well, donor) in [(1, "D01"), (2, "D02")] {
         for number in 0..12 {
             let _ = writeln!(
@@ -141,7 +141,7 @@ fn reads_of_two_donors_under_the_same_names_are_refused_and_no_donor_is_lost() {
     std::fs::write(dir.path().join("reads.tsv"), named).unwrap();
     let (found, _) = exact(dir.path(), &["--min-count", "1", "--min-ratio", "0"]);
     assert_eq!(
-        rows(&found, &["case", "allele_name", "count"]),
+        rows(&found, &["donor", "allele_name", "count"]),
         texts(&[&["D01", "IGHV1-1*01", "12"], &["D02", "IGHV1-1*01", "12"]])
     );
 }

@@ -37,7 +37,7 @@ pub(super) enum Fate<'a> {
     /// The read carries no pair of indices of the sheet.
     NoIndices,
     /// It carries the pair of a donor that was not asked for
-    /// (`--case-pattern`).
+    /// (`--donor-pattern`).
     DonorLeftOut,
     /// It is shorter than asked for (`--min-length`).
     TooShort,

@@ -239,7 +239,7 @@ mod tests {
     fn plate(few: [bool; 5]) -> Vec<Seen> {
         let row = |well: usize, gene: usize, allele: usize, count: i64| Seen {
             well: String::new(),
-            case: format!("D{well}"),
+            donor: format!("D{well}"),
             gene: format!("G{gene}"),
             allele: format!("G{gene}*{allele}"),
             count,
@@ -306,7 +306,7 @@ mod tests {
         let mut seen = plate([true, true, true, true, false]);
         let missing = ratio(&seen);
         // The second well has no reads of the last gene at all.
-        seen.retain(|row| (row.case.as_str(), row.gene.as_str()) != ("D1", "G4"));
+        seen.retain(|row| (row.donor.as_str(), row.gene.as_str()) != ("D1", "G4"));
         let not_told = ratio(&seen);
         assert!(not_told > missing + 0.2, "{not_told} {missing}");
     }

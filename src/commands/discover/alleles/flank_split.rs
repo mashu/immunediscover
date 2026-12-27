@@ -23,7 +23,7 @@ use crate::{info, warn};
 #[derive(Debug, Clone)]
 pub struct FlankSplitAllele {
     pub well: String,
-    pub case: String,
+    pub donor: String,
     pub gene: String,
     pub sseqid: String,
     pub count: i64,
@@ -42,7 +42,7 @@ pub fn find_flank_split_alleles(
     thresholds: &CountThresholds,
 ) -> Result<Vec<FlankSplitAllele>> {
     let wells = clusters.written("well")?;
-    let cases = clusters.written("case")?;
+    let donors = clusters.written("donor")?;
     let genes = clusters.written("gene")?;
     let subjects = clusters.written("sseqid")?;
     let full_count = clusters
@@ -69,8 +69,8 @@ pub fn find_flank_split_alleles(
     let reported_as_they_are = passing_as_they_are(clusters)?;
     let reported = |row: usize| reported_as_they_are.as_ref().is_some_and(|rows| rows[row]);
 
-    // (well, case, gene, allele_key) -> row indices
-    let groups = clusters.group_by(&["well", "case", "gene", ALLELE_KEY])?;
+    // (well, donor, gene, allele_key) -> row indices
+    let groups = clusters.group_by(&["well", "donor", "gene", ALLELE_KEY])?;
     let mut lost = Vec::new();
     for rows in groups.iter() {
         let first = rows[0];
@@ -109,7 +109,7 @@ pub fn find_flank_split_alleles(
             .unwrap_or(&first);
         lost.push(FlankSplitAllele {
             well: wells[first].clone(),
-            case: cases[first].clone(),
+            donor: donors[first].clone(),
             gene: genes[first].clone(),
             sseqid: subjects[best_row].clone(),
             count: allele_count,
@@ -123,7 +123,7 @@ pub fn find_flank_split_alleles(
     lost.sort_by(|a, b| {
         a.gene
             .cmp(&b.gene)
-            .then(a.case.cmp(&b.case))
+            .then(a.donor.cmp(&b.donor))
             .then(b.count.cmp(&a.count))
     });
     Ok(lost)
@@ -133,17 +133,17 @@ pub fn find_flank_split_alleles(
 /// donors and with how many reads, and which alleles it concerns. No
 /// donor is named: the messages of a run end up in its log, which is
 /// passed on more readily than a result table. The table written beside
-/// the result has every case with its donor.
+/// the result names every donor.
 fn gene_line(gene: &str, alleles: &[&FlankSplitAllele]) -> String {
     const NAMED: usize = 6;
     let reads: i64 = alleles.iter().map(|a| a.count).sum();
-    let donors: BTreeSet<&str> = alleles.iter().map(|a| a.case.as_str()).collect();
+    let donors: BTreeSet<&str> = alleles.iter().map(|a| a.donor.as_str()).collect();
     let mut donors_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for allele in alleles {
         donors_of
             .entry(allele.sseqid.as_str())
             .or_default()
-            .insert(allele.case.as_str());
+            .insert(allele.donor.as_str());
     }
     // The alleles it happened to in most donors first.
     let mut named: Vec<(usize, &str)> = donors_of
@@ -247,8 +247,8 @@ fn flank_split_frame(lost: &[FlankSplitAllele]) -> Result<Frame> {
             Column::from_strings(lost.iter().map(|a| a.well.as_str())),
         ),
         (
-            "case",
-            Column::from_strings(lost.iter().map(|a| a.case.as_str())),
+            "donor",
+            Column::from_strings(lost.iter().map(|a| a.donor.as_str())),
         ),
         (
             "gene",
@@ -293,7 +293,10 @@ mod tests {
         // Allele C: count 10 (fails allele-level -c 18).
         Frame::from_columns([
             ("well", Column::from_ints([3, 3, 3, 3, 3])),
-            ("case", Column::from_strings(["D1", "D1", "D1", "D1", "D1"])),
+            (
+                "donor",
+                Column::from_strings(["D1", "D1", "D1", "D1", "D1"]),
+            ),
             (
                 "gene",
                 Column::from_strings(["IGHV1-46", "IGHV1-46", "IGHV1-46", "IGHV1-2", "IGHV1-2"]),
@@ -330,9 +333,9 @@ mod tests {
 
     #[test]
     fn the_message_of_a_gene_names_alleles_and_no_donor() {
-        let lost = |case: &str, allele: &str, count: i64| FlankSplitAllele {
+        let lost = |donor: &str, allele: &str, count: i64| FlankSplitAllele {
             well: "1".into(),
-            case: case.into(),
+            donor: donor.into(),
             gene: "IGHV1-45".into(),
             sseqid: allele.into(),
             count,

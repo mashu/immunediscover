@@ -14,7 +14,7 @@ import { commandOfRun } from './railview.js';
 import { messages, preview, summaryOf } from './results.js';
 import { COMMANDS, SUMMED_UP, isStep } from './state.js';
 import { besidePath, excludableOf, lateSteps, ranWith, resultPath, table, written, writtenFor } from './steps.js';
-import { percentOf, sizeOf } from './tables.js';
+import { TableRefused, percentOf, sizeOf } from './tables.js';
 import { zipOf } from './zip.js';
 
 /** What each tab of the results holds. */
@@ -219,7 +219,14 @@ export async function drawResults(app) {
   else if (analysis.tab === 'tables') fill(body, await fileView(app, analysis, written(analysis, key)));
   else if (analysis.tab === 'excluded') fill(body, excludedPanel(app, analysis, key, state, excludable));
   else {
-    const drawn = await summary(app, analysis, key, state, excludable);
+    let drawn;
+    try {
+      drawn = await summary(app, analysis, key, state, excludable);
+    } catch (error) {
+      // A table the page does not read (one of an earlier version, say) is said, not drawn.
+      if (!(error instanceof TableRefused)) throw error;
+      drawn = h('p', { class: 'help' }, `The summary cannot be drawn: ${error.message}.`);
+    }
     if (byId('tab-body') === body) fill(body, drawn ?? h('p', { class: 'empty' }, 'Nothing to summarise.'));
   }
 }

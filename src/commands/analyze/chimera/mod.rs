@@ -33,7 +33,7 @@
 //! ([`join`]); the model of CHMMera ([`hmm`]) and the error rate of the
 //! plate ([`errors`]) behind the fourth question; the answer and the
 //! sentence that says why ([`verdict`]); and the columns ([`table`]). A
-//! donor is a `case`: one in two wells is counted once.
+//! donor is a name of the column `donor`: one in two wells is counted once.
 
 pub mod errors;
 pub mod hmm;
@@ -85,7 +85,7 @@ pub struct ChimeraParams {
 /// Make sure that everything that is read can be, and the result
 /// written, before anything is done.
 fn check(params: &ChimeraParams, needs: &Needs<'_>) -> Result<()> {
-    let mut needed = vec![needs.case, needs.allele, SEQUENCE, COUNT];
+    let mut needed = vec![needs.donor, needs.allele, SEQUENCE, COUNT];
     if needs.numbered_wells {
         needed.push(WELL);
     }

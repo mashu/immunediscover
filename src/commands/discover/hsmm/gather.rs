@@ -91,7 +91,7 @@ struct Version {
 /// One sequence in one donor.
 struct Entry {
     well: Arc<str>,
-    case: Arc<str>,
+    donor: Arc<str>,
     sequence: String,
     count: i64,
     versions: Vec<Version>,
@@ -131,7 +131,7 @@ impl Collapsed {
     pub fn add(&mut self, table: &Reads, found: Detected) {
         let key = (
             table.well[found.read].clone(),
-            table.case[found.read].clone(),
+            table.donor[found.read].clone(),
             found.sequence,
         );
         let expected_errors = table.expected_errors.as_ref().and_then(|e| e[found.read]);
@@ -161,7 +161,7 @@ impl Collapsed {
                 let entry = self.entries.len();
                 self.entries.push(Entry {
                     well: key.0.clone(),
-                    case: key.1.clone(),
+                    donor: key.1.clone(),
                     sequence: key.2.clone(),
                     count: 1,
                     versions: vec![Version {
@@ -197,8 +197,8 @@ impl Collapsed {
                 Column::from_strings(entries.iter().map(|entry| &*entry.well)),
             ),
             (
-                "case",
-                Column::from_strings(entries.iter().map(|entry| &*entry.case)),
+                "donor",
+                Column::from_strings(entries.iter().map(|entry| &*entry.donor)),
             ),
             (
                 "sequence",
@@ -248,7 +248,7 @@ impl Collapsed {
             ),
         )?;
         // The entries stand in the order the reads brought them.
-        out.sorted_asc(&["case", "well", "sequence"])
+        out.sorted_asc(&["donor", "well", "sequence"])
     }
 }
 
@@ -281,7 +281,7 @@ mod tests {
     fn reads(donors: &[&str]) -> (tempfile::NamedTempFile, Reads) {
         use std::io::Write;
         let mut file = tempfile::Builder::new().suffix(".tsv").tempfile().unwrap();
-        writeln!(file, "well\tcase\tname\tgenomic_sequence\texpected_errors").unwrap();
+        writeln!(file, "well\tdonor\tname\tgenomic_sequence\texpected_errors").unwrap();
         for (read, donor) in donors.iter().enumerate() {
             writeln!(file, "1\t{donor}\tr{read}\tACGTACGT\t{read}.5").unwrap();
         }
@@ -312,7 +312,7 @@ mod tests {
         gathered.add(&table, detection(3, "GGTACATCTGGA"));
         let frame = gathered.into_frame(&db()).unwrap();
         // One row per donor and sequence, by donor and sequence.
-        assert_eq!(text(&frame, "case"), ["D1", "D1", "D2"]);
+        assert_eq!(text(&frame, "donor"), ["D1", "D1", "D2"]);
         assert_eq!(
             text(&frame, "sequence"),
             ["AGGATATTG", "GGTACATCTGGA", "GGTACAACTGGA"]

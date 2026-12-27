@@ -49,7 +49,7 @@ R1 + R2 of a plate ──merge-pairs──▶ one read per fragment ──demult
 
 | Word | Meaning |
 |---|---|
-| donor, case | One individual. `case` is the column name. |
+| donor | One individual. `donor` is the column name. |
 | well | One position of the plate; normally one donor. |
 | allele | One sequence variant of a gene, named `GENE*NUMBER`. |
 | database | Your FASTA file of known alleles. |

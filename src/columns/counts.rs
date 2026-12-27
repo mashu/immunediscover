@@ -96,7 +96,7 @@ impl CountThresholds {
 #[derive(Debug, Clone, Copy)]
 pub struct VariantColumns<'a> {
     pub well: &'a str,
-    pub case: &'a str,
+    pub donor: &'a str,
     pub gene: &'a str,
     /// Allele (or nearest database allele) name.
     pub name: &'a str,
@@ -106,15 +106,15 @@ pub struct VariantColumns<'a> {
 
 impl<'a> VariantColumns<'a> {
     fn donor_gene(&self) -> [&'a str; 3] {
-        [self.well, self.case, self.gene]
+        [self.well, self.donor, self.gene]
     }
 
     pub fn allele(&self) -> [&'a str; 4] {
-        [self.well, self.case, self.name, self.sequence]
+        [self.well, self.donor, self.name, self.sequence]
     }
 
     fn sort_order(&self) -> [&'a str; 5] {
-        [self.well, self.case, self.gene, self.name, self.sequence]
+        [self.well, self.donor, self.gene, self.name, self.sequence]
     }
 }
 
@@ -123,7 +123,7 @@ impl<'a> VariantColumns<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Variant<'a> {
     pub well: &'a str,
-    pub case: &'a str,
+    pub donor: &'a str,
     pub gene: &'a str,
     /// Allele (or nearest database allele) name.
     pub name: &'a str,
@@ -133,15 +133,15 @@ pub struct Variant<'a> {
 
 impl<'a> Variant<'a> {
     fn donor_gene(&self) -> [&'a str; 3] {
-        [self.well, self.case, self.gene]
+        [self.well, self.donor, self.gene]
     }
 
     fn allele(&self) -> [&'a str; 4] {
-        [self.well, self.case, self.name, self.sequence]
+        [self.well, self.donor, self.name, self.sequence]
     }
 
     fn sort_order(&self) -> [&'a str; 5] {
-        [self.well, self.case, self.gene, self.name, self.sequence]
+        [self.well, self.donor, self.gene, self.name, self.sequence]
     }
 }
 
@@ -346,7 +346,7 @@ mod tests {
 
     const COLUMNS: VariantColumns<'static> = VariantColumns {
         well: "well",
-        case: "case",
+        donor: "donor",
         gene: "gene",
         name: "name",
         sequence: "sequence",
@@ -356,7 +356,7 @@ mod tests {
     fn variants() -> Frame {
         Frame::from_columns([
             ("well", Column::from_ints([1, 1, 1, 1])),
-            ("case", Column::from_strings(["D1", "D1", "D1", "D1"])),
+            ("donor", Column::from_strings(["D1", "D1", "D1", "D1"])),
             ("gene", Column::from_strings(["A", "A", "A", "A"])),
             (
                 "name",
@@ -418,7 +418,7 @@ mod tests {
         ];
         let variant = |(name, sequence, _, _): (&'static str, &'static str, &str, i64)| Variant {
             well: "1",
-            case: "D1",
+            donor: "D1",
             gene: "A",
             name,
             sequence,

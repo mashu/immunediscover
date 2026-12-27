@@ -50,7 +50,7 @@ export function judgedOf(records, isNew = () => false) {
       };
       sequences.set(record.sequence, entry);
     }
-    entry.rows.push({ donor: record.case, well: numberOf(record.well), reads: numberOf(record.count) ?? 0, here: record.chimera_in_donor || 'no' });
+    entry.rows.push({ donor: record.donor, well: numberOf(record.well), reads: numberOf(record.count) ?? 0, here: record.chimera_in_donor || 'no' });
   }
   return [...sequences.values()];
 }

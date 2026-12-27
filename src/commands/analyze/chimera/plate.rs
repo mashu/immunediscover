@@ -9,7 +9,7 @@
 //!
 //! A chimera is made in a well, so the two sequences it could be joined
 //! from are looked for in the well, and its reads are held beside theirs
-//! there. Where donors are counted, a donor is a `case`: a donor in two
+//! there. Where donors are counted, a donor is a name of the column `donor`: a donor in two
 //! wells is one donor.
 
 use std::cmp::Reverse;
@@ -112,7 +112,7 @@ fn levels(table: &Frame, file: &Path, reads: &str, share: &str) -> Result<Option
     if !table.has_column("gene") {
         return Ok(None);
     }
-    let mut by = vec!["case", "gene"];
+    let mut by = vec!["donor", "gene"];
     if table.has_column("well") {
         by.insert(0, "well");
     }
@@ -135,7 +135,7 @@ impl Plate {
     /// What a table has to hold for the plate: a donor, a name, a
     /// sequence and its reads in every row.
     pub const NEEDS: Needs<'static> = Needs {
-        case: "case",
+        donor: "donor",
         allele: "allele_name",
         gene: None,
         sequence: true,
@@ -151,14 +151,14 @@ impl Plate {
         let mut rows_of: BTreeMap<(&str, &str), BTreeMap<&str, Vec<usize>>> = BTreeMap::new();
         for (at, row) in rows.iter().enumerate() {
             rows_of
-                .entry((row.well.as_str(), row.case.as_str()))
+                .entry((row.well.as_str(), row.donor.as_str()))
                 .or_default()
                 .entry(row.sequence.as_str())
                 .or_default()
                 .push(at);
         }
         let mut donors: BTreeMap<&str, usize> =
-            rows.iter().map(|row| (row.case.as_str(), 0)).collect();
+            rows.iter().map(|row| (row.donor.as_str(), 0)).collect();
         for (number, donor) in donors.values_mut().enumerate() {
             *donor = number;
         }
@@ -167,7 +167,7 @@ impl Plate {
             wells: Vec::new(),
             entry_of_row: vec![0; rows.len()],
         };
-        for ((well, case), by_sequence) in rows_of {
+        for ((well, donor), by_sequence) in rows_of {
             let mut held = Vec::new();
             for (sequence, of_sequence) in by_sequence {
                 // The row with the most reads names it; of several, the
@@ -192,7 +192,7 @@ impl Plate {
             }
             plate.wells.push(Well {
                 number: well.parse().ok(),
-                donor: donors.get(case).copied().unwrap_or(0),
+                donor: donors.get(donor).copied().unwrap_or(0),
                 entries: held,
             });
         }
@@ -474,7 +474,7 @@ mod tests {
     fn table(rows: &[(i64, &str, &str, &str, i64)]) -> Frame {
         Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|row| row.0))),
-            ("case", Column::from_strings(rows.iter().map(|row| row.1))),
+            ("donor", Column::from_strings(rows.iter().map(|row| row.1))),
             (
                 "allele_name",
                 Column::from_strings(rows.iter().map(|row| row.2)),
@@ -633,7 +633,7 @@ mod tests {
             .map(|well| SheetRow {
                 forward_index: index(well % 12, b'A'),
                 reverse_index: index(well / 12, b'G'),
-                case: format!("D{}", well + 1),
+                donor: format!("D{}", well + 1),
             })
             .collect()
     }
@@ -796,7 +796,7 @@ mod tests {
         Frame::from_columns([
             ("well", Column::from_ints(rows.iter().map(|row| row.0))),
             (
-                "case",
+                "donor",
                 Column::from_strings(rows.iter().map(|row| row.1.as_str())),
             ),
             ("gene", Column::from_strings(rows.iter().map(|_| "G"))),

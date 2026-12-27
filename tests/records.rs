@@ -505,12 +505,12 @@ fn a_run_that_is_refused_leaves_the_reads_and_the_earlier_result() {
     std::fs::remove_file(at.join("plate.unassigned.fastq.gz")).unwrap();
     let before = folder(at);
     for (pattern, why) in [
-        ("nobody", "--case-pattern"),
+        ("nobody", "--donor-pattern"),
         ("D1(", "is not a valid pattern"),
     ] {
         let said = refused(
             at,
-            &[&demultiplex[..], &["--case-pattern", pattern]].concat(),
+            &[&demultiplex[..], &["--donor-pattern", pattern]].concat(),
         );
         assert!(said.contains(why), "{said}");
         assert_untouched(at, &before, &said);
@@ -524,7 +524,10 @@ fn a_run_that_is_refused_leaves_the_reads_and_the_earlier_result() {
     )
     .unwrap();
     let before = folder(at);
-    let said = refused(at, &[&demultiplex[..], &["--case-pattern", "D1("]].concat());
+    let said = refused(
+        at,
+        &[&demultiplex[..], &["--donor-pattern", "D1("]].concat(),
+    );
     assert_untouched(at, &before, &said);
 }
 
@@ -586,7 +589,7 @@ fn a_table_command_that_stops_leaves_the_table_it_read() {
     write(
         at,
         "plate1.tsv",
-        "case\tallele_name\tsequence\talt\nD1\tIGHV1*01\tACGTACGTAA\tAC\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n",
+        "donor\tallele_name\tsequence\talt\nD1\tIGHV1*01\tACGTACGTAA\tAC\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n",
     );
     write(at, "plate1_notes.txt", "my notes\n");
     write(at, "db.fasta", ">X\nACGTAC-GTAA\n");
@@ -596,7 +599,7 @@ fn a_table_command_that_stops_leaves_the_table_it_read() {
     assert_eq!(listed(at, "plate1.run.tsv", "read"), ["plate1.tsv"]);
     assert_eq!(
         unpacked(at, "plate1.gz"),
-        "case\tallele_name\tsequence\talt\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n"
+        "donor\tallele_name\tsequence\talt\nD2\tIGHV1*02\tACGTACGTCC\t\nD3\tIGHV1*03\tACGTACGTGG\tGG\n"
     );
 
     let before = folder(at);
@@ -673,8 +676,8 @@ fn a_collection_that_stops_leaves_the_copy_the_user_made() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     std::fs::create_dir(at.join("plates")).unwrap();
-    write(at, "plates/a.tsv.gz", gzipped(b"case\tcount\nA\t1\n"));
-    write(at, "plates/b.tsv.gz", gzipped(b"case\tcount\nB\t2\n"));
+    write(at, "plates/a.tsv.gz", gzipped(b"donor\tcount\nA\t1\n"));
+    write(at, "plates/b.tsv.gz", gzipped(b"donor\tcount\nB\t2\n"));
     let collect = [
         "--log",
         "run.log",
@@ -686,7 +689,7 @@ fn a_collection_that_stops_leaves_the_copy_the_user_made() {
     ];
     run(at, &collect);
     std::fs::copy(at.join("all.tsv.gz"), at.join("all.tsv.gz.bak")).unwrap();
-    write(at, "plates/c.tsv.gz", gzipped(b"case\tcount\nC\t3\n"));
+    write(at, "plates/c.tsv.gz", gzipped(b"donor\tcount\nC\t3\n"));
     run(at, &collect);
     assert_eq!(listed(at, "all.tsv.run.tsv", "wrote"), ["all.tsv.gz"]);
     assert_eq!(
@@ -695,7 +698,7 @@ fn a_collection_that_stops_leaves_the_copy_the_user_made() {
     );
 
     // A fourth table with a row of three fields under two names.
-    let mut broken = String::from("case\tcount\n");
+    let mut broken = String::from("donor\tcount\n");
     for donor in 1..10 {
         broken.push_str(&format!("D{donor}\t4\n"));
     }
@@ -1065,7 +1068,7 @@ fn a_record_stands_for_the_folder_its_run_was_made_in() {
     for folder in ["one", "other", "shared"] {
         std::fs::create_dir_all(at.join(folder)).unwrap();
     }
-    write(&at, "t.tsv", "case\tallele_name\nD1\tA*01\nD2\tA*02\n");
+    write(&at, "t.tsv", "donor\tallele_name\nD1\tA*01\nD2\tA*02\n");
     let exclude = [
         "table",
         "exclude",
@@ -1093,7 +1096,7 @@ fn a_record_stands_for_the_folder_its_run_was_made_in() {
     );
     assert_eq!(
         unpacked(&at, "one/gone.tsv.gz"),
-        "case\tallele_name\nD2\tA*02\n"
+        "donor\tallele_name\nD2\tA*02\n"
     );
 
     // The user has a copy of that second table in another folder, and
@@ -1575,11 +1578,11 @@ fn a_run_that_stops_leaves_the_earlier_result_as_it_was() {
         at,
         &[
             &demultiplex("good.fastq")[..],
-            &["--case-pattern", "nobody"],
+            &["--donor-pattern", "nobody"],
         ]
         .concat(),
     );
-    assert!(said.contains("--case-pattern"), "{said}");
+    assert!(said.contains("--donor-pattern"), "{said}");
     assert_eq!(of_the_result(at), whole);
     let said = quiet(at, &demultiplex("good.fastq"));
     assert!(said.contains("already there"), "{said}");

@@ -5,25 +5,25 @@
       "well": 1,
       "forward_index": "AACC",
       "reverse_index": "AAAC",
-      "case": "Smith, J"
+      "donor": "Smith, J"
     },
     {
       "well": 2,
       "forward_index": "ACAC",
       "reverse_index": "AACA",
-      "case": "the \"tall\" one"
+      "donor": "the \"tall\" one"
     },
     {
       "well": 3,
       "forward_index": "",
       "reverse_index": "",
-      "case": ""
+      "donor": ""
     },
     {
       "well": 4,
       "forward_index": "ACCA",
       "reverse_index": "CCAC",
-      "case": "D4"
+      "donor": "D4"
     }
   ]
 }

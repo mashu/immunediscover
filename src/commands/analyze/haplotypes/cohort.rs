@@ -89,7 +89,7 @@ impl Carried {
 pub fn carried(rows: &[Row]) -> Carried {
     let donors: Vec<String> = rows
         .iter()
-        .map(|row| row.case.as_str())
+        .map(|row| row.donor.as_str())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .map(str::to_string)
@@ -108,7 +108,7 @@ pub fn carried(rows: &[Row]) -> Carried {
             .or_default()
             .entry(&row.allele)
             .or_default()
-            .insert(donor_at[row.case.as_str()]);
+            .insert(donor_at[row.donor.as_str()]);
     }
     let genes = seen_in
         .into_iter()
@@ -136,8 +136,8 @@ mod tests {
 
     #[test]
     fn a_donor_carries_every_allele_once_however_many_rows_name_it() {
-        let row = |case: &str, allele: &str| Row {
-            case: case.to_string(),
+        let row = |donor: &str, allele: &str| Row {
+            donor: donor.to_string(),
             allele: allele.to_string(),
             ..Row::default()
         };

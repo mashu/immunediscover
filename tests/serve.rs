@@ -314,7 +314,7 @@ mod with_the_page {
     fn analyses_are_kept_in_a_folder_of_the_serving_computer() {
         let folder = tempfile::tempdir().unwrap();
         // The folder is made, and named with the address.
-        let (_server, port, said) = started(&["--workdir", "kept/analyses"], folder.path());
+        let (_server, port, said) = started(&["--work-dir", "kept/analyses"], folder.path());
         let kept = folder.path().join("kept/analyses").canonicalize().unwrap();
         assert_eq!(
             said,
@@ -384,7 +384,7 @@ mod with_the_page {
             .unwrap()
             .set_modified(long_ago)
             .unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         assert!(!left.exists());
         assert!(below.exists());
         for request in [
@@ -405,12 +405,12 @@ mod with_the_page {
     #[test]
     fn a_second_server_on_one_folder_is_refused() {
         let folder = tempfile::tempdir().unwrap();
-        let (first, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (first, port, _) = started(&["--work-dir", "kept"], folder.path());
         let writing = folder.path().join("kept/plate7/.part-1-0");
         std::fs::create_dir_all(writing.parent().unwrap()).unwrap();
         std::fs::write(&writing, b"half").unwrap();
         let second = Command::new(env!("CARGO_BIN_EXE_immunediscover"))
-            .args(["serve", "--port", "0", "--workdir", "kept"])
+            .args(["serve", "--port", "0", "--work-dir", "kept"])
             .current_dir(folder.path())
             .output()
             .unwrap();
@@ -418,7 +418,7 @@ mod with_the_page {
         assert_eq!(second.status.code(), Some(1), "{said}");
         assert!(
             said.contains(&format!(
-                "kept (--workdir): another immunediscover serve (process {}) keeps its analyses in this folder",
+                "kept (--work-dir): another immunediscover serve (process {}) keeps its analyses in this folder",
                 first.0.id()
             )),
             "{said}"
@@ -435,7 +435,7 @@ mod with_the_page {
     #[test]
     fn of_two_writers_that_saw_the_same_file_one_replaces_it() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let path = "plate7/analysis.json";
         for round in 0..40 {
             let (status, head, _) = get(port, &format!("/workdir/{path}"), false);
@@ -479,7 +479,7 @@ mod with_the_page {
     #[test]
     fn a_file_is_read_whole_while_two_writers_replace_it() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let path = "plate7/files/alleles.tsv";
         let contents = [vec![b'a'; 700_000], vec![b'b'; 400_000]];
         assert_eq!(put(port, path, &contents[0], "").0, 204);
@@ -512,7 +512,7 @@ mod with_the_page {
     #[test]
     fn an_analysis_is_deleted_whole_while_files_are_sent_to_it() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let files = folder.path().join("kept/plate7/files");
         let deleted = std::sync::atomic::AtomicBool::new(false);
         for _ in 0..15 {
@@ -565,7 +565,7 @@ mod with_the_page {
     #[test]
     fn a_file_that_does_not_arrive_leaves_nothing() {
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let kept = folder.path().join("kept");
         let mut stream = begun(port, "plate7/files/split/reads.tsv", 10, "");
         stream.write_all(b"half").unwrap();
@@ -605,7 +605,7 @@ mod with_the_page {
             return;
         }
         let folder = tempfile::tempdir().unwrap();
-        let (_server, port, _) = started(&["--workdir", "kept"], folder.path());
+        let (_server, port, _) = started(&["--work-dir", "kept"], folder.path());
         let kept = folder.path().join("kept");
         let output = Command::new("node")
             .arg("web/test/kept-served.mjs")

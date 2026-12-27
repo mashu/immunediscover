@@ -76,25 +76,25 @@ const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true
  * `{ donors: [{ name, wells, rows }], alleles: [{ name, gene, donors, isNew }] }`.
  * `wells` are the numbers of the wells the rows of a donor name: none in
  * a table without wells, several for a donor that sits in several. A
- * table without the column `case` has no donors to exclude, one without
+ * table without the column `donor` has no donors to exclude, one without
  * `allele_name` no alleles.
  */
 export function listOf(table) {
   const has = (column) => table.columns.includes(column);
   const donors = new Map();
   const alleles = new Map();
-  for (const record of records(table, ['well', 'case', 'allele_name', 'gene', 'nearest_allele', 'db_distance'])) {
-    if (has('case') && record.case) {
-      const donor = donors.get(record.case) ?? { name: record.case, wells: [], rows: 0 };
+  for (const record of records(table, ['well', 'donor', 'allele_name', 'gene', 'nearest_allele', 'db_distance'])) {
+    if (has('donor') && record.donor) {
+      const donor = donors.get(record.donor) ?? { name: record.donor, wells: [], rows: 0 };
       const well = wellOf(record.well);
       if (well !== null && !donor.wells.includes(well)) donor.wells.push(well);
       donor.rows += 1;
-      donors.set(record.case, donor);
+      donors.set(record.donor, donor);
     }
     if (has('allele_name') && record.allele_name) {
       const allele = alleles.get(record.allele_name) ?? { name: record.allele_name, gene: record.gene ?? record.allele_name.split('*')[0], carriers: new Set(), rows: 0, isNew: isNew(record) };
       allele.rows += 1;
-      if (record.case) allele.carriers.add(record.case);
+      if (record.donor) allele.carriers.add(record.donor);
       alleles.set(record.allele_name, allele);
     }
   }

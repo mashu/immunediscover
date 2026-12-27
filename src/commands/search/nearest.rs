@@ -46,7 +46,7 @@ pub struct NearestParams {
     pub settings: Settings,
 }
 
-/// Columns of the table format, after `well` and `case` when the reads
+/// Columns of the table format, after `well` and `donor` when the reads
 /// come from a demultiplexed table.
 pub const COLUMNS: [&str; 18] = [
     "read",
@@ -91,7 +91,7 @@ pub fn e_value(score: i32, read_length: usize, database_length: usize) -> f64 {
 pub struct Reads {
     pub names: Vec<String>,
     pub sequences: Vec<String>,
-    /// Donor of every read (`well`, `case`), for a demultiplexed table.
+    /// Donor of every read (`well`, `donor`), for a demultiplexed table.
     pub donors: Option<Vec<(String, String)>>,
 }
 
@@ -123,7 +123,7 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
     }
     let options = ReadOptions::tsv()
         .text_column("well")
-        .text_column("case")
+        .text_column("donor")
         .text_column("name")
         .text_column("genomic_sequence");
     let mut table = read_table(path, &options)?;
@@ -138,17 +138,17 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
     // A read has a name and bases, and counts once: a row that repeats
     // an earlier row is the same read, and two reads under one name are
     // refused, as in every command.
-    let with_donors = table.has_column("well") && table.has_column("case");
+    let with_donors = table.has_column("well") && table.has_column_as_named_now("donor")?;
     let cells = |column: &str| -> Result<&[Option<String>]> { table.strs(column) };
     let (names, bases) = (cells("name")?, cells("genomic_sequence")?);
     let nothing: Vec<Option<String>> = vec![Some("-".to_string()); names.len()];
-    let (wells, cases) = if with_donors {
-        (cells("well")?, cells("case")?)
+    let (wells, donors) = if with_donors {
+        (cells("well")?, cells("donor")?)
     } else {
         (nothing.as_slice(), nothing.as_slice())
     };
-    check_complete(path, 0, [wells, cases, names, bases])?;
-    let again = MetReads::default().meet_rows(path, 0, [wells, cases, names, bases])?;
+    check_complete(path, 0, [wells, donors, names, bases])?;
+    let again = MetReads::default().meet_rows(path, 0, [wells, donors, names, bases])?;
     let first_of_name: Vec<usize> = (0..again.len()).filter(|&row| !again[row]).collect();
     if first_of_name.len() < table.nrows() {
         let rows = table.nrows();
@@ -160,7 +160,7 @@ pub fn read_reads(path: &Path) -> Result<Reads> {
     }
     let text = |name: &str| table.texts(name);
     let donors = if with_donors {
-        Some(text("well")?.into_iter().zip(text("case")?).collect())
+        Some(text("well")?.into_iter().zip(text("donor")?).collect())
     } else {
         None
     };
@@ -265,7 +265,7 @@ fn write_hits(
     let mut out = compress::create(path, gzip)?;
     let failed = |e| Error::io(path, e);
     if format == OutputFormat::Table {
-        let donor_columns = reads.donors.as_ref().map(|_| "well\tcase\t");
+        let donor_columns = reads.donors.as_ref().map(|_| "well\tdonor\t");
         writeln!(
             out,
             "{}{}",
@@ -282,8 +282,8 @@ fn write_hits(
         let row = match format {
             OutputFormat::Table => {
                 if let Some(donors) = &reads.donors {
-                    let (well, case) = &donors[number];
-                    write!(out, "{well}\t{case}\t").map_err(failed)?;
+                    let (well, donor) = &donors[number];
+                    write!(out, "{well}\t{donor}\t").map_err(failed)?;
                 }
                 table_row(name, &reads.sequences[number], hit, database)
             }
@@ -465,7 +465,7 @@ mod tests {
             &dir.path().join("alleles.fasta"),
             &format!(">IGHV1-1*01\n{GENE}\n"),
         );
-        let header = "well\tcase\tname\tgenomic_sequence";
+        let header = "well\tdonor\tname\tgenomic_sequence";
         // The second row repeats the name of the first: one read. The
         // donor 007 keeps its zeros.
         write(
@@ -486,7 +486,7 @@ mod tests {
             ),
             (
                 format!("1\t\tr3\tAA{GENE}TT"),
-                "has no donor in the column case",
+                "has no donor in the column donor",
             ),
             (
                 "1\t007\tr3\t".to_string(),
@@ -543,7 +543,7 @@ mod tests {
     }
 
     #[test]
-    fn a_demultiplexed_table_keeps_well_and_case() {
+    fn a_demultiplexed_table_keeps_well_and_donor() {
         let dir = tempfile::tempdir().unwrap();
         write(
             &dir.path().join("alleles.fasta"),
@@ -551,11 +551,11 @@ mod tests {
         );
         write(
             &dir.path().join("reads.tsv"),
-            &format!("well\tcase\tname\tgenomic_sequence\n3\tD7\tr1\tTTTT{GENE}AAAA\n"),
+            &format!("well\tdonor\tname\tgenomic_sequence\n3\tD7\tr1\tTTTT{GENE}AAAA\n"),
         );
         run(&params(dir.path(), "reads.tsv", OutputFormat::Table)).unwrap();
         let rows = rows(&dir.path().join("hits.tsv"));
-        assert_eq!(&rows[0][..3], ["well", "case", "read"]);
+        assert_eq!(&rows[0][..3], ["well", "donor", "read"]);
         assert_eq!(&rows[1][..5], ["3", "D7", "r1", "IGHV1-1*01", "+"]);
     }
 

@@ -20,7 +20,7 @@ const PIECE: usize = 50_000;
 #[derive(Default)]
 struct Piece {
     wells: Vec<i64>,
-    cases: Vec<String>,
+    donors: Vec<String>,
     names: Vec<String>,
     sequences: Vec<String>,
     errors: Vec<Option<f64>>,
@@ -33,18 +33,18 @@ impl Piece {
 
     fn push(&mut self, read: &AssignedRead<'_>) {
         self.wells.push(read.well.number as i64);
-        self.cases.push(read.well.case.clone());
+        self.donors.push(read.well.donor.clone());
         self.names.push(read.name.to_string());
         self.sequences.push(read.sequence.to_string());
         self.errors.push(read.expected_errors);
     }
 
-    /// The rows of the reads table: `well`, `case`, `name`,
+    /// The rows of the reads table: `well`, `donor`, `name`,
     /// `genomic_sequence`, `expected_errors`.
     fn into_frame(self) -> Result<Frame> {
         Frame::from_columns([
             ("well", Column::from_ints(self.wells)),
-            ("case", Column::from_strings(self.cases)),
+            ("donor", Column::from_strings(self.donors)),
             ("name", Column::from_strings(self.names)),
             ("genomic_sequence", Column::from_strings(self.sequences)),
             ("expected_errors", Column::Float(self.errors)),
@@ -64,8 +64,8 @@ pub(super) struct Given {
     /// given to included.
     of_wells: BTreeMap<usize, OfWell>,
     /// Reads per donor, in the order in which the donors first occur.
-    per_case: Vec<(String, usize)>,
-    case_at: HashMap<String, usize>,
+    per_donor: Vec<(String, usize)>,
+    donor_at: HashMap<String, usize>,
 }
 
 impl Given {
@@ -79,8 +79,8 @@ impl Given {
                 .filter(|well| well.kept)
                 .map(|well| (well.number, OfWell::new(well)))
                 .collect(),
-            per_case: Vec::new(),
-            case_at: HashMap::new(),
+            per_donor: Vec::new(),
+            donor_at: HashMap::new(),
         })
     }
 
@@ -90,16 +90,16 @@ impl Given {
             .entry(read.well.number)
             .or_insert_with(|| OfWell::new(read.well))
             .add(read);
-        let place = match self.case_at.get(read.well.case.as_str()) {
+        let place = match self.donor_at.get(read.well.donor.as_str()) {
             Some(&place) => place,
             None => {
-                self.case_at
-                    .insert(read.well.case.clone(), self.per_case.len());
-                self.per_case.push((read.well.case.clone(), 0));
-                self.per_case.len() - 1
+                self.donor_at
+                    .insert(read.well.donor.clone(), self.per_donor.len());
+                self.per_donor.push((read.well.donor.clone(), 0));
+                self.per_donor.len() - 1
             }
         };
-        if let Some((_, reads)) = self.per_case.get_mut(place) {
+        if let Some((_, reads)) = self.per_donor.get_mut(place) {
             *reads += 1;
         }
         self.piece.push(read);
@@ -117,6 +117,6 @@ impl Given {
         // The last piece; an empty one still gives the header.
         self.table.write(&self.piece.into_frame()?)?;
         self.table.finish()?;
-        Ok((self.of_wells, self.per_case))
+        Ok((self.of_wells, self.per_donor))
     }
 }

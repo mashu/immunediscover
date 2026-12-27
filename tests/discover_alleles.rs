@@ -57,7 +57,7 @@ fn changed(bases: &str, position: usize) -> (String, String) {
 
 /// The table of reads: `copies` reads of every (well, donor, read).
 fn write_plate(dir: &Path, reads: &[(usize, &str, String, usize)]) {
-    let mut text = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut text = String::from("well\tdonor\tname\tgenomic_sequence\n");
     let mut number = 0;
     for (well, donor, read, copies) in reads {
         for _ in 0..*copies {
@@ -98,7 +98,7 @@ fn rows(dir: &Path, output: &str) -> Vec<[String; 7]> {
     let found = table(dir.join(format!("{output}.gz")));
     let cells = |name: &str| column(&found, name);
     let columns = [
-        "case",
+        "donor",
         "allele_name",
         "nearest_allele",
         "db_distance",
@@ -875,11 +875,11 @@ fn a_base_more_or_fewer_is_reported_at_both_ends_of_an_allele() {
     write_db(dir.path(), &[("A*01", &known)]);
     discover(dir.path(), "out.tsv", &["--min-length", "60"]);
     let found = table(dir.path().join("out.tsv.gz"));
-    let (cases, sequences) = (column(&found, "case"), column(&found, "sequence"));
+    let (donors, sequences) = (column(&found, "donor"), column(&found, "sequence"));
     let counts = column(&found, "count");
     for (donor, sequence) in &carried {
         let of_donor: BTreeMap<&str, &str> = (0..found.nrows())
-            .filter(|&row| cases[row] == *donor)
+            .filter(|&row| donors[row] == *donor)
             .map(|row| (sequences[row].as_str(), counts[row].as_str()))
             .collect();
         let expected = BTreeMap::from([(known.as_str(), "40"), (sequence.as_str(), "40")]);
@@ -1008,9 +1008,9 @@ fn reads_with_one_wrong_base_in_their_flanks_count_with_the_others() {
         .collect();
     let mut reads = Reads::new();
     for well in 1..=12 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for gene in &genes {
-            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+            reads.add(well, &donor, &gene.read(&gene.alleles[0]), 30);
         }
     }
     let gene = &genes[0];
@@ -1039,7 +1039,7 @@ fn reads_with_one_wrong_base_in_their_flanks_count_with_the_others() {
         ],
     );
     let found = rows_of(&table(dir.path().join("found.tsv.gz")));
-    let row = row_with(&found, &[("case", "D01"), ("sequence", second)]);
+    let row = row_with(&found, &[("donor", "D01"), ("sequence", second)]);
     assert_eq!(row["allele_name"], "IGHV1-1*02");
     // Seven reads show the allele, and seven show it in these flanks.
     assert_eq!(
@@ -1067,9 +1067,9 @@ fn reads_with_a_base_of_their_flanks_that_was_not_read_count_with_the_others() {
         .collect();
     let mut reads = Reads::new();
     for well in 1..=12 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for gene in &genes {
-            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+            reads.add(well, &donor, &gene.read(&gene.alleles[0]), 30);
         }
     }
     let gene = &genes[0];
@@ -1099,7 +1099,7 @@ fn reads_with_a_base_of_their_flanks_that_was_not_read_count_with_the_others() {
     let found = rows_of(&table(dir.path().join("found.tsv.gz")));
     let of_allele: Vec<&BTreeMap<String, String>> = found
         .iter()
-        .filter(|row| row["case"] == "D01" && &row["sequence"] == second)
+        .filter(|row| row["donor"] == "D01" && &row["sequence"] == second)
         .collect();
     assert_eq!(of_allele.len(), 1, "one version of the flanks");
     let row = of_allele[0];
@@ -1133,9 +1133,9 @@ fn rows_kept_for_a_look_change_no_row_of_a_sequence() {
         .collect();
     let mut reads = Reads::new();
     for well in 1..=12 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for gene in &genes {
-            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+            reads.add(well, &donor, &gene.read(&gene.alleles[0]), 30);
         }
     }
     let gene = &genes[0];
@@ -1169,7 +1169,7 @@ fn rows_kept_for_a_look_change_no_row_of_a_sequence() {
     // has most reads, not with reads that show no sequence.
     let second = row_with(
         &sequences,
-        &[("case", "D01"), ("allele_name", "IGHV1-1*02")],
+        &[("donor", "D01"), ("allele_name", "IGHV1-1*02")],
     );
     assert_eq!(
         (second["count"].as_str(), second["ratio"].as_str()),
@@ -1189,7 +1189,7 @@ fn rows_kept_for_a_look_change_no_row_of_a_sequence() {
     assert_eq!(last["allele_name"], "IGHV1-1*01_untrimmed");
     assert_eq!(last["nearest_allele"], "IGHV1-1*01");
     assert_eq!(
-        (last["case"].as_str(), last["count"].as_str()),
+        (last["donor"].as_str(), last["count"].as_str()),
         ("D01", "150")
     );
     for empty in [
@@ -1231,10 +1231,10 @@ impl FarFromTheDonors {
             });
         let mut reads = Reads::new();
         for well in 1..=12 {
-            let case = format!("D{well:02}");
-            reads.add(well, &case, &genes[0].read(&carried), 30);
+            let donor = format!("D{well:02}");
+            reads.add(well, &donor, &genes[0].read(&carried), 30);
             for gene in &genes[1..] {
-                reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+                reads.add(well, &donor, &gene.read(&gene.alleles[0]), 30);
             }
         }
         reads.write(dir.path());
@@ -1363,14 +1363,14 @@ fn reads_that_were_cut_to_the_gene_are_searched_as_they_are_when_that_is_asked_f
         .collect();
     let mut reads = Reads::new();
     for well in 1..=6 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for gene in &genes {
-            reads.add(well, &case, &gene.alleles[0], 30);
+            reads.add(well, &donor, &gene.alleles[0], 30);
         }
         // Every second donor carries the other allele of the first gene
         // as well.
         if well % 2 == 0 {
-            reads.add(well, &case, &genes[0].alleles[1], 30);
+            reads.add(well, &donor, &genes[0].alleles[1], 30);
         }
     }
     reads.write(dir.path());
@@ -1421,7 +1421,7 @@ fn a_gene_whose_reads_agree_on_no_flanks_is_named_with_what_helps() {
         .collect();
     let mut reads = Reads::new();
     for well in 1..=6 {
-        let case = format!("D{well:02}");
+        let donor = format!("D{well:02}");
         for _ in 0..30 {
             let read = format!(
                 "{}{}{}",
@@ -1429,10 +1429,10 @@ fn a_gene_whose_reads_agree_on_no_flanks_is_named_with_what_helps() {
                 genes[0].alleles[0],
                 rng.sequence(40)
             );
-            reads.add(well, &case, &read, 1);
+            reads.add(well, &donor, &read, 1);
         }
         for gene in &genes[1..] {
-            reads.add(well, &case, &gene.read(&gene.alleles[0]), 30);
+            reads.add(well, &donor, &gene.read(&gene.alleles[0]), 30);
         }
     }
     reads.write(dir.path());
@@ -1511,10 +1511,10 @@ fn genes_with_one_signal(generator: &mut Generator) -> Vec<Gene> {
 /// reads.
 fn sequences_of(dir: &Path, output: &str, gene: &str, donor: &str) -> BTreeMap<String, String> {
     let found = table(dir.join(output));
-    let (cases, genes) = (column(&found, "case"), column(&found, "gene"));
+    let (donors, genes) = (column(&found, "donor"), column(&found, "gene"));
     let (sequences, counts) = (column(&found, "sequence"), column(&found, "count"));
     (0..found.nrows())
-        .filter(|&row| cases[row] == donor && genes[row] == gene)
+        .filter(|&row| donors[row] == donor && genes[row] == gene)
         .map(|row| (sequences[row].clone(), counts[row].clone()))
         .collect()
 }

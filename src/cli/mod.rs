@@ -241,9 +241,9 @@ const SERVE_EXAMPLES: &str = "\
 Examples:
   immunediscover serve
   immunediscover serve --port 9000
-  immunediscover serve --workdir analyses
+  immunediscover serve --work-dir analyses
 
-Without --workdir the browser keeps the analyses, those of every address
+Without --work-dir the browser keeps the analyses, those of every address
 apart: open the page at the address that is printed, and keep to one
 port.
 
@@ -270,8 +270,10 @@ pub struct ServeArgs {
     /// that opens the page then sees the same analyses, and their files
     /// lie in the folder, a folder per analysis. The folder is made when
     /// it is not there
-    #[arg(verbatim_doc_comment, long = "workdir", value_name = "FOLDER")]
-    workdir: Option<PathBuf>,
+    // A String, as for `discover alleles --work-dir`: the option takes the
+    // same values in both commands.
+    #[arg(verbatim_doc_comment, long = "work-dir", value_name = "FOLDER")]
+    work_dir: Option<String>,
 }
 
 impl Command {
@@ -334,7 +336,7 @@ impl Cli {
                 &crate::serve::Params {
                     host: args.host,
                     port: args.port,
-                    workdir: args.workdir,
+                    work_dir: args.work_dir.map(PathBuf::from),
                 },
                 VERSION,
             ),
@@ -516,6 +518,17 @@ fn arguments() -> Vec<String> {
 /// a command line that is wrong.
 fn answer(mut error: clap::Error, args: &[String]) -> ExitCode {
     use clap::error::{ContextKind, ContextValue};
+    // An option of an earlier version is not taken for its new name; the
+    // tip names the new one in place of what clap would suggest.
+    if let Some(note) = renamed_option(&error) {
+        // clap would show the usage with the option it took for a typo.
+        error.remove(ContextKind::SuggestedArg);
+        error.remove(ContextKind::Usage);
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![note.into()]),
+        );
+    }
     if let Some(tip) = taken_by_an_option(&error, args) {
         let mut tips = match error.remove(ContextKind::Suggested) {
             Some(ContextValue::StyledStrs(tips)) => tips,
@@ -539,6 +552,19 @@ fn answer(mut error: clap::Error, args: &[String]) -> ExitCode {
         let _ = streams::print(&text(Stream::Results));
     }
     ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2))
+}
+
+/// What to say of an option that the command does not know and that is
+/// called otherwise since an earlier version (`crate::renamed`).
+fn renamed_option(error: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue};
+    if error.kind() != clap::error::ErrorKind::UnknownArgument {
+        return None;
+    }
+    match error.get(ContextKind::InvalidArg) {
+        Some(ContextValue::String(given)) => crate::renamed::option_note(given),
+        _ => None,
+    }
 }
 
 /// The tip for a command line on which files of the command are missing
@@ -819,10 +845,10 @@ mod tests {
                 "to-fasta",
                 "i.tsv",
                 "o.fa",
-                "--case-column",
-                "case",
+                "--donor-column",
+                "donor",
                 "--description-column",
-                "case",
+                "donor",
             ],
             &["table", "filter", "i.tsv", "o.tsv", "-c", "col", "-p", "x"],
             &[
@@ -866,7 +892,7 @@ mod tests {
                 "i.fq",
                 "idx.tsv",
                 "o.tsv",
-                "--case-pattern",
+                "--donor-pattern",
                 "-ctrl$",
                 "--forward-array-index",
             ],
@@ -963,7 +989,7 @@ mod tests {
             &["search", "genome", "i", "o", "g", "-c", "14"],
             &["table", "count", "i", "o", "-g", "x", "-c", "rows"],
             &["table", "count", "i", "o", "-g", "x", "-k", "a"],
-            &["table", "to-fasta", "i", "o", "-d", "case"],
+            &["table", "to-fasta", "i", "o", "-d", "donor"],
         ];
         for args in bad {
             let full: Vec<&str> = std::iter::once("immunediscover")

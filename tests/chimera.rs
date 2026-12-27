@@ -55,7 +55,7 @@ fn a_sequence_a_single_base_from_one_of_its_two_is_unclear_however_far_apart_its
     // single base from each: one copying error in either gives it too.
     // Before, the two that lie far apart were `yes`: the probability of
     // the model rises with the distance (0.55 and 0.64 here).
-    let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+    let mut rows = String::from("well\tdonor\tallele_name\tsequence\tcount\n");
     for (gene, (first, second)) in [(140, 156), (100, 200), (60, 240), (20, 280)]
         .into_iter()
         .enumerate()
@@ -84,7 +84,7 @@ fn a_sequence_a_single_base_from_one_of_its_two_is_unclear_however_far_apart_its
     // The answer is still `yes` for a join with three bases of each.
     let other = changed(ALLELE, &[30, 60, 90, 200, 230, 260]);
     let join = format!("{}{}", &ALLELE[..148], &other[148..]);
-    let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+    let mut rows = String::from("well\tdonor\tallele_name\tsequence\tcount\n");
     for donor in 0..3 {
         rows += &format!("{donor}\tD{donor}\tG*01\t{ALLELE}\t500\n");
         rows += &format!("{donor}\tD{donor}\tG*02\t{other}\t400\n");
@@ -119,7 +119,7 @@ fn a_base_that_was_not_read_in_a_sequence_of_the_well_says_nothing() {
     let join = format!("{}{}", &READ_ALLELE[..100], &other[100..]);
     let unread = format!("{}N{}", &join[..120], &join[121..]);
     let rows = format!(
-        "well\tcase\tallele_name\tsequence\tcount\n\
+        "well\tdonor\tallele_name\tsequence\tcount\n\
          1\tD1\tG*01\t{READ_ALLELE}\t500\n\
          1\tD1\tG*02\t{other}\t400\n\
          1\tD1\tG*03\t{unread}\t300\n\
@@ -142,7 +142,7 @@ fn plate(counts: [&str; 4], wells: [&str; 4]) -> String {
     let other = changed(SHORT_ALLELE, &[10, 20, 30, 90, 100, 110]);
     let join = format!("{}{}", &SHORT_ALLELE[..60], &other[60..]);
     format!(
-        "well\tcase\tgene\tallele_name\tsequence\tcount\n\
+        "well\tdonor\tgene\tallele_name\tsequence\tcount\n\
          {}\tD1\tG\tG*01\t{SHORT_ALLELE}\t{}\n\
          {}\tD1\tG\tG*02\t{other}\t{}\n\
          {}\tD1\tG\tG*01_S1\t{join}\t{}\n\
@@ -151,7 +151,7 @@ fn plate(counts: [&str; 4], wells: [&str; 4]) -> String {
     )
 }
 
-const SHEET: &str = "forward_index\treverse_index\tcase\nACGTAC\tTTGGCC\tD1\nACGTAC\tGGCCAA\tD2\n";
+const SHEET: &str = "forward_index\treverse_index\tdonor\nACGTAC\tTTGGCC\tD1\nACGTAC\tGGCCAA\tD2\n";
 
 #[test]
 fn a_count_that_is_no_whole_number_is_refused_before_anything_is_done() {
@@ -275,15 +275,15 @@ struct Sequences {
 impl Sequences {
     fn new() -> Sequences {
         Sequences {
-            rows: String::from("well\tcase\tgene\tallele_name\tsequence\tcount\n"),
+            rows: String::from("well\tdonor\tgene\tallele_name\tsequence\tcount\n"),
         }
     }
 
-    fn add(&mut self, well: usize, case: &str, name: &str, sequence: &str, count: usize) {
+    fn add(&mut self, well: usize, donor: &str, name: &str, sequence: &str, count: usize) {
         let gene = name.split('*').next().unwrap();
         let _ = writeln!(
             self.rows,
-            "{well}\t{case}\t{gene}\t{name}\t{sequence}\t{count}"
+            "{well}\t{donor}\t{gene}\t{name}\t{sequence}\t{count}"
         );
     }
 
@@ -313,10 +313,10 @@ fn the_rows_of_a_sequence_in_a_well_are_one_sequence_of_one_donor() {
     // the join in three rows, as with three versions of its flanks.
     let mut found = Sequences::new();
     for donor in 1..=3 {
-        let case = format!("D{donor}");
-        found.add(donor, &case, "IGHV9-1*01", &first, 500);
-        found.add(donor, &case, "IGHV9-1*02", &second, 400);
-        found.add(donor, &case, "IGHV9-1*01_S1", &join, 20);
+        let donor_name = format!("D{donor}");
+        found.add(donor, &donor_name, "IGHV9-1*01", &first, 500);
+        found.add(donor, &donor_name, "IGHV9-1*02", &second, 400);
+        found.add(donor, &donor_name, "IGHV9-1*01_S1", &join, 20);
     }
     found.add(1, "D1", "IGHV9-1*01_S1", &join, 20);
     found.add(1, "D1", "IGHV9-1*01_S1", &join, 20);
@@ -361,10 +361,10 @@ fn chimeras_are_looked_for_in_the_well_and_counted_by_donor() {
     // The first donor is in two wells; both hold the two alleles and
     // their join.
     let mut found = Sequences::new();
-    for (well, case) in [(1, "D1"), (2, "D1"), (3, "D2"), (4, "D3")] {
-        found.add(well, case, "IGHV9-1*01", &first, 500);
-        found.add(well, case, "IGHV9-1*02", &second, 400);
-        found.add(well, case, "IGHV9-1*01_S1", &join, 20);
+    for (well, donor) in [(1, "D1"), (2, "D1"), (3, "D2"), (4, "D3")] {
+        found.add(well, donor, "IGHV9-1*01", &first, 500);
+        found.add(well, donor, "IGHV9-1*02", &second, 400);
+        found.add(well, donor, "IGHV9-1*01_S1", &join, 20);
     }
     let rows = judged(dir.path(), "wells", &found.rows, &[]);
     for row in rows_with(&rows, &[("sequence", &join)]) {
@@ -414,11 +414,11 @@ fn the_order_of_the_rows_does_not_decide_what_a_sequence_is_joined_from() {
     let third = with_other_bases(&second, &[8]);
     let mut found = Sequences::new();
     for donor in 1..=2 {
-        let case = format!("D{donor}");
-        found.add(donor, &case, "IGHV9-1*01", &first, 500);
-        found.add(donor, &case, "IGHV9-1*03", &third, 400);
-        found.add(donor, &case, "IGHV9-1*02", &second, 400);
-        found.add(donor, &case, "IGHV9-1*01_S1", &join, 20);
+        let donor_name = format!("D{donor}");
+        found.add(donor, &donor_name, "IGHV9-1*01", &first, 500);
+        found.add(donor, &donor_name, "IGHV9-1*03", &third, 400);
+        found.add(donor, &donor_name, "IGHV9-1*02", &second, 400);
+        found.add(donor, &donor_name, "IGHV9-1*01_S1", &join, 20);
     }
     let as_given = judged(dir.path(), "given", &found.rows, &[]);
     let turned = judged(dir.path(), "turned", &found.turned(), &[]);
@@ -446,7 +446,7 @@ fn the_reads_of_a_sequence_in_another_well_are_counted_once() {
     let [first, ..] = two_alleles_and_their_join();
     std::fs::write(
         dir.path().join("indices.tsv"),
-        "forward_index\treverse_index\tcase\nAAAA\tCCCC\tD1\nGGGG\tTTTT\tD2\nACAC\tGTGT\tD3\n",
+        "forward_index\treverse_index\tdonor\nAAAA\tCCCC\tD1\nGGGG\tTTTT\tD2\nACAC\tGTGT\tD3\n",
     )
     .unwrap();
     // Well 1 holds 40 reads of the sequence, in three rows; well 3 holds
@@ -502,10 +502,16 @@ fn plate_with_copying_errors(min_ratio: f64) -> String {
     let depths = [100.0, 300.0, 600.0, 1200.0, 2000.0, 3000.0];
     let mut found = Sequences::new();
     for donor in 1..=40 {
-        let case = format!("D{donor:02}");
+        let donor_name = format!("D{donor:02}");
         for (g, (allele, depth)) in genes.iter().zip(depths).enumerate() {
             let reads = (depth * (0.7 + 0.6 * uniform(&mut rng))) as usize;
-            found.add(donor, &case, &format!("IGHV{}-1*01", g + 1), allele, reads);
+            found.add(
+                donor,
+                &donor_name,
+                &format!("IGHV{}-1*01", g + 1),
+                allele,
+                reads,
+            );
             for place in 0..allele.len() {
                 for base in "ACGT"
                     .bytes()
@@ -517,7 +523,7 @@ fn plate_with_copying_errors(min_ratio: f64) -> String {
                         copy[place] = base;
                         found.add(
                             donor,
-                            &case,
+                            &donor_name,
                             &format!("IGHV{}-1*01_S{place}{}", g + 1, base as char),
                             std::str::from_utf8(&copy).unwrap(),
                             copies,
@@ -577,14 +583,14 @@ fn chimeras_of_two_alleles_that_are_nearly_alike_are_no_copying_errors() {
     let first = Generator(0xA11E_1E50).sequence(300);
     let second = changed(&first, &[60, 150, 240]);
     for donor in 1..=40 {
-        let case = format!("D{donor:02}");
+        let donor_name = format!("D{donor:02}");
         for (name, sequence, reads) in [
             ("IGHV8-1*01", &first, 1500),
             ("IGHV8-1*02", &second, 1400),
             ("IGHV8-1*01_S1", &changed(&first, &[60]), 60),
             ("IGHV8-1*01_S2", &changed(&first, &[240]), 60),
         ] {
-            found.add(donor, &case, name, sequence, reads);
+            found.add(donor, &donor_name, name, sequence, reads);
         }
     }
     let rows = judged(
@@ -611,7 +617,7 @@ fn the_sheet_of_another_plate_is_refused() {
     let at = dir.path();
     std::fs::write(at.join("indices.tsv"), SHEET).unwrap();
     let rows = plate(["500", "400", "20", "30"], ["1", "1", "1", "2"]);
-    for (case, wells, why) in [
+    for (donor, wells, why) in [
         // The donor of well 2 is another one than in the sheet: the wells
         // of a second plate, numbered from 1 as well.
         (
@@ -625,7 +631,7 @@ fn the_sheet_of_another_plate_is_refused() {
             "found.tsv: well 3 has donor D2, and the index sheet indices.tsv has only 2 wells",
         ),
     ] {
-        let rows = rows.replace("\n2\tD2\t", &format!("\n{wells}\t{case}\t"));
+        let rows = rows.replace("\n2\tD2\t", &format!("\n{wells}\t{donor}\t"));
         std::fs::write(at.join("found.tsv"), rows).unwrap();
         let arguments = ["analyze", "chimera", "found.tsv", "judged.tsv"];
         let said = refused(at, &[&arguments[..], &["--indices", "indices.tsv"]].concat());
@@ -639,7 +645,7 @@ fn a_table_that_does_not_show_its_limits_gives_no_error_rate() {
     let dir = tempfile::tempdir().unwrap();
     let [first, second, join] = two_alleles_and_their_join();
     let rows = |header: &str, more: &str| -> String {
-        let mut rows = format!("well\tcase\tallele_name\tsequence\tcount{header}\n");
+        let mut rows = format!("well\tdonor\tallele_name\tsequence\tcount{header}\n");
         for (name, sequence, count) in [
             ("IGHV9-1*01", &first, 500),
             ("IGHV9-1*02", &second, 400),
@@ -710,11 +716,11 @@ fn sequences_with_other_letters_than_the_four_bases_are_read() {
     let unread = format!("{}N{}", &first[..30], &first[31..]);
     let mut found = Sequences::new();
     for donor in 1..=3 {
-        let case = format!("D{donor}");
-        found.add(donor, &case, "IGHV9-1*01", &first, 500);
-        found.add(donor, &case, "IGHV9-1*02", &second, 400);
-        found.add(donor, &case, "IGHV9-1*01_S1", &join, 20);
-        found.add(donor, &case, "IGHV9-1*01_S2", &unread, 12);
+        let donor_name = format!("D{donor}");
+        found.add(donor, &donor_name, "IGHV9-1*01", &first, 500);
+        found.add(donor, &donor_name, "IGHV9-1*02", &second, 400);
+        found.add(donor, &donor_name, "IGHV9-1*01_S1", &join, 20);
+        found.add(donor, &donor_name, "IGHV9-1*01_S2", &unread, 12);
     }
     // The allele once more in small letters: the same sequence.
     found.add(1, "D1", "IGHV9-1*01", &first.to_lowercase(), 500);
@@ -734,7 +740,7 @@ fn sequences_with_other_letters_than_the_four_bases_are_read() {
     }
     // The genotypes take the two rows of the allele as one allele.
     let called = genotypes(dir.path(), "letters-genotype", &found.rows);
-    let row = row_with(&called, &[("case", "D1")]);
+    let row = row_with(&called, &[("donor", "D1")]);
     assert_eq!(row["genotype"], "heterozygous");
     assert_eq!(
         (row["count_1"].as_str(), row["count_2"].as_str()),
@@ -767,12 +773,12 @@ fn a_chimera_is_not_taken_for_what_another_chimera_was_made_from() {
     let join = |end: &str| format!("{}{}", &ALLELE[..148], &end[148..]);
     let mut found = Sequences::new();
     for donor in 1..=3 {
-        let case = format!("D{donor}");
-        found.add(donor, &case, "IGHV1-2*01", ALLELE, 1000);
-        found.add(donor, &case, "IGHV1-3*01", &first, 800);
-        found.add(donor, &case, "IGHV1-3*02", &second, 850);
-        found.add(donor, &case, "IGHV1-3*01_S1", &join(&first), 30);
-        found.add(donor, &case, "IGHV1-3*02_S2", &join(&second), 35);
+        let donor_name = format!("D{donor}");
+        found.add(donor, &donor_name, "IGHV1-2*01", ALLELE, 1000);
+        found.add(donor, &donor_name, "IGHV1-3*01", &first, 800);
+        found.add(donor, &donor_name, "IGHV1-3*02", &second, 850);
+        found.add(donor, &donor_name, "IGHV1-3*01_S1", &join(&first), 30);
+        found.add(donor, &donor_name, "IGHV1-3*02_S2", &join(&second), 35);
     }
     let rows = judged(dir.path(), "both", &found.rows, &[]);
     for (name, end) in [
@@ -797,13 +803,13 @@ fn with_a_stray(well: usize, stray: usize, sheet: Option<&str>) -> (String, Stri
     let join = format!("{}{}", &ALLELE[..148], &other[148..]);
     let mut found = Sequences::new();
     for donor in 1..=10 {
-        let case = format!("D{donor}");
-        found.add(donor, &case, "IGHV1-2*01", ALLELE, 1000);
-        found.add(donor, &case, "IGHV1-2*02", &other, 800);
-        found.add(donor, &case, "IGHV1-2*01_S1", &join, 60);
+        let donor_name = format!("D{donor}");
+        found.add(donor, &donor_name, "IGHV1-2*01", ALLELE, 1000);
+        found.add(donor, &donor_name, "IGHV1-2*02", &other, 800);
+        found.add(donor, &donor_name, "IGHV1-2*01_S1", &join, 60);
     }
-    let case = format!("D{well}");
-    found.add(well, &case, "IGHV1-2*01_S1", &join, stray);
+    let donor_name = format!("D{well}");
+    found.add(well, &donor_name, "IGHV1-2*01_S1", &join, stray);
     let mut options = Vec::new();
     if let Some(sheet) = sheet {
         std::fs::write(at.join("indices.tsv"), sheet).unwrap();
@@ -822,7 +828,7 @@ fn a_few_reads_of_a_chimera_in_another_well_do_not_make_it_an_allele() {
         let mut rng = Generator(0x5EE7);
         let forward: Vec<String> = (0..96).map(|_| rng.sequence(12)).collect();
         let reverse: Vec<String> = (0..96).map(|_| rng.sequence(12)).collect();
-        let mut text = String::from("forward_index\treverse_index\tcase\n");
+        let mut text = String::from("forward_index\treverse_index\tdonor\n");
         for well in 0..96 {
             let (f, r) = if unique {
                 (well, well)

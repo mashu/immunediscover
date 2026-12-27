@@ -16,7 +16,7 @@ import { readTable } from '../js/tables.js';
 /** A table as the program writes it, from its lines of cells. */
 const table = (lines) => readTable(new Blob([`${lines.map((line) => line.join('\t')).join('\n')}\n`]));
 const sheetOf = (text) => ({ name: 'indices.tsv', blob: new Blob([text]) });
-const HEADER = 'forward_index\treverse_index\tcase\n';
+const HEADER = 'forward_index\treverse_index\tdonor\n';
 const laidOut = (model) => [...model.wells.values()].sort((a, b) => a.well - b.well).map((well) => [well.well, well.place.name, well.donor, well.forward, well.reverse, well.reads]);
 
 test('a blank line in the index sheet leaves every later donor on its well', async () => {
@@ -26,7 +26,7 @@ test('a blank line in the index sheet leaves every later donor on its well', asy
   // The table of wells, as the program writes it for that sheet: one row
   // for every well that was given reads, numbered by the row of the sheet.
   const wells = await table([
-    ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length'],
+    ['well', 'donor', 'forward_index', 'reverse_index', 'count', 'mean_length'],
     [1, 'D1', 'AACC', 'AAAC', 100, 300.0],
     [3, 'D3', 'CAAC', 'CAAA', 80, 300.0],
     [5, 'D5', 'ACCA', 'CCAC', 60, 300.0],
@@ -61,7 +61,7 @@ test('a blank line in the index sheet leaves every later donor on its well', asy
 
 test('a sheet that is not the one the reads were split by moves no donor', async () => {
   const wells = await table([
-    ['well', 'case', 'forward_index', 'reverse_index', 'count', 'mean_length'],
+    ['well', 'donor', 'forward_index', 'reverse_index', 'count', 'mean_length'],
     [1, 'D1', 'AACC', 'AAAC', 100, 300.0],
     [3, 'D3', 'CAAC', 'CAAA', 80, 300.0],
   ]);
@@ -89,7 +89,7 @@ test('a sheet that is not the one the reads were split by moves no donor', async
 
 test('a sheet that was chosen but not run here adds no well', async () => {
   const found = await table([
-    ['well', 'case', 'gene', 'allele_name', 'count'],
+    ['well', 'donor', 'gene', 'allele_name', 'count'],
     [1, 'D1', 'G', 'G*01', 9],
     [3, 'someone else', 'G', 'G*01', 9],
     [5, 'D5', 'G', 'G*01', 9],
@@ -111,7 +111,7 @@ test('a well is counted from 1, and written in digits', () => {
 
 test('a table that names no well for a row lays nothing on a well that does not exist', async () => {
   const model = new PlateModel();
-  model.addReadCounts(await table([['well', 'case', 'count'], [0, 'nobody', 5], ['', 'nobody', 5], [-1, 'nobody', 5], [2, 'D2', 7]]));
+  model.addReadCounts(await table([['well', 'donor', 'count'], [0, 'nobody', 5], ['', 'nobody', 5], [-1, 'nobody', 5], [2, 'D2', 7]]));
   assert.deepEqual([...model.wells.keys()], [2]);
 });
 
@@ -119,7 +119,7 @@ test('a table that names no well for a row lays nothing on a well that does not 
 // E7 ended up in D7 (well 43), the well of `dee`. `search exact` names a
 // well by its donor, and with the well where the donor sits in several.
 const KNOWN = [
-  ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'donor_spill_log10_ratio', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'],
+  ['well', 'donor', 'gene', 'allele_name', 'count', 'ratio', 'allele_few_reads', 'donor_alleles_few_reads', 'donor_spill_log10_ratio', 'donor_possible_spill', 'donor_spill_from', 'donor_spill_alleles', 'spill_from', 'spill_from_count'],
   [31, 'east', 'IGHV1-2', 'IGHV1-2*04', 190, 1, 'false', 0, -0.31, 'false', '', '', '', ''],
   [55, 'east', 'IGHV1-2', 'IGHV1-2*04', 212, 1, 'false', 0, '', 'false', '', '', '', ''],
   [43, 'dee', 'IGHV1-2', 'IGHV1-2*02', 300, 1, 'false', 6, 7.42, 'true', 'east (well 55)', '6', '', ''],
@@ -160,7 +160,7 @@ test('possible spill-over from a donor that sits in two wells points at the well
 
 test('what a mark rests on keeps the two wells of a donor apart', async () => {
   const rests = await table([
-    ['well', 'case', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'few_reads_elsewhere', 'other_well', 'other_case', 'other_count', 'other_reads_share', 'share_times', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found', 'other_log10_ratio'],
+    ['well', 'donor', 'gene', 'allele_name', 'count', 'ratio', 'reads_share', 'reported', 'few_reads_elsewhere', 'other_well', 'other_donor', 'other_count', 'other_reads_share', 'share_times', 'is_spill_from', 'other_foreign_alleles', 'other_foreign_alleles_found', 'other_log10_ratio'],
     [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 0.0161, 55, 'east', 212, 0.5, 10, 'true', 2, 2, 7.42],
     [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 0.0161, 31, 'east', 190, 0.45, 9, 'false', 2, 1, 6.5],
     [43, 'dee', 'IGHV1-2', 'IGHV1-2*04', 40, 0.1333, 0.05, 'true', 0.0161, 9, 'north (well 2)', 250, 0.5, 10, 'false', 3, 1, 6.4],
@@ -194,13 +194,13 @@ test('what a mark rests on keeps the two wells of a donor apart', async () => {
 
 test('what is said of a donor without a well stands in each of its wells', async () => {
   const wells = await table([
-    ['well', 'case', 'forward_index', 'reverse_index', 'count'],
+    ['well', 'donor', 'forward_index', 'reverse_index', 'count'],
     [31, 'east', 'AACC', 'AAAC', 100],
     [43, 'dee', 'ACAC', 'AACA', 70],
     [55, 'east', 'CAAC', 'CAAA', 50],
   ]);
   const genotypes = await table([
-    ['case', 'gene', 'genotype', 'allele_1', 'allele_2'],
+    ['donor', 'gene', 'genotype', 'allele_1', 'allele_2'],
     ['east', 'IGHV1-2', 'heterozygous', 'IGHV1-2*02', 'IGHV1-2*04'],
     ['dee', 'IGHV1-2', 'homozygous', 'IGHV1-2*02', ''],
     ['unplaced', 'IGHV1-2', 'homozygous', 'IGHV1-2*02', ''],

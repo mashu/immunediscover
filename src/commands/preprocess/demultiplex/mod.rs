@@ -63,7 +63,7 @@ pub struct DemultiplexParams {
     /// one given, or the one found out from the reads.
     pub array_index: Requested,
     /// Keep only donors in whose name this pattern is found.
-    pub case_pattern: Option<Regex>,
+    pub donor_pattern: Option<Regex>,
     /// Write the reads that carry no pair of indices of the sheet to a
     /// file next to the output.
     pub save_unassigned: bool,
@@ -104,7 +104,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     if params.split {
         donors_can_name_files(&sheet, &params.indices)?;
     }
-    let wells = wells_of(&sheet, params.case_pattern.as_ref())?;
+    let wells = wells_of(&sheet, params.donor_pattern.as_ref())?;
     if params.array_index == Requested::None {
         rows_are_told_apart_either_way(&sheet, &params.indices)?;
     }
@@ -128,7 +128,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
             });
         }
         for row in sheet.iter().filter(|row| row.is_used()) {
-            inputs::check_written(&split_file(&written.split, &row.case, with_qualities))?;
+            inputs::check_written(&split_file(&written.split, &row.donor, with_qualities))?;
         }
     }
 
@@ -158,7 +158,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
             if unused == 1 { "takes" } else { "take" }
         );
     }
-    if let Some(pattern) = &params.case_pattern {
+    if let Some(pattern) = &params.donor_pattern {
         some_donor_is_kept(pattern, &wells, &params.indices)?;
     }
     let (array_indices, detected) =
@@ -202,7 +202,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
     if counts.assigned == 0 {
         warn!("No read was given to a donor.");
     }
-    let (of_wells, mut per_case) = given.finish()?;
+    let (of_wells, mut per_donor) = given.finish()?;
     let unassigned = (params.save_unassigned && counts.unassigned > 0)
         .then(|| written.unassigned(with_qualities));
     report_counts(&counts, params, unassigned);
@@ -227,7 +227,7 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         } else {
             "reads were"
         },
-        counted(per_case.len(), "donor", "donors"),
+        counted(per_donor.len(), "donor", "donors"),
         counted(
             of_wells.values().filter(|of| of.reads() > 0).count(),
             "well",
@@ -245,8 +245,8 @@ pub fn run(params: &DemultiplexParams) -> Result<()> {
         write_tsv(&written.array_indices, detected)?;
     }
 
-    per_case.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    reads_per_donor(&per_case).show();
+    per_donor.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    reads_per_donor(&per_donor).show();
 
     info!(
         "The table of the reads is written to {}, the reads of every well to {}",

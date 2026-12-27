@@ -379,7 +379,7 @@ fn every_pattern_is_checked_before_a_file_is_opened() {
             patterns += 1;
         }
     }
-    // --case-pattern, --header-pattern, --pattern twice, --name-pattern,
+    // --donor-pattern, --header-pattern, --pattern twice, --name-pattern,
     // --strip-pattern twice, --description-pattern.
     assert_eq!(patterns, 8);
 }

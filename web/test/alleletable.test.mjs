@@ -20,11 +20,11 @@ const tableOf = (rows) => {
 // Donor D1 sits in wells 1 and 2, D2 in well 3. The sequence S has two
 // versions of the bases beside it in well 1; each row has all its reads.
 const ROWS = [
-  { well: '1', case: 'D1', allele_name: 'S', flank_index: '2', count: '40', absorbed_reads: '3' },
-  { well: '1', case: 'D1', allele_name: 'S', flank_index: '1', count: '40', absorbed_reads: '3' },
-  { well: '2', case: 'D1', allele_name: 'S', flank_index: '1', count: '60', absorbed_reads: '1' },
-  { well: '3', case: 'D2', allele_name: 'S', flank_index: '1', count: '10', absorbed_reads: '0' },
-  { well: '3', case: 'D2', allele_name: 'T', flank_index: '1', count: '20', absorbed_reads: '0' },
+  { well: '1', donor: 'D1', allele_name: 'S', flank_index: '2', count: '40', absorbed_reads: '3' },
+  { well: '1', donor: 'D1', allele_name: 'S', flank_index: '1', count: '40', absorbed_reads: '3' },
+  { well: '2', donor: 'D1', allele_name: 'S', flank_index: '1', count: '60', absorbed_reads: '1' },
+  { well: '3', donor: 'D2', allele_name: 'S', flank_index: '1', count: '10', absorbed_reads: '0' },
+  { well: '3', donor: 'D2', allele_name: 'T', flank_index: '1', count: '20', absorbed_reads: '0' },
 ];
 
 test('a sequence with several versions of its flanks counts once in a well', () => {
@@ -34,11 +34,11 @@ test('a sequence with several versions of its flanks counts once in a well', () 
 });
 
 test('a donor in two wells counts once, with the reads of both', () => {
-  assert.deepEqual(onePerDonor(ROWS).map((row) => [row.case, row.allele_name, row.well, row.count, row.absorbed_reads]), [
+  assert.deepEqual(onePerDonor(ROWS).map((row) => [row.donor, row.allele_name, row.well, row.count, row.absorbed_reads]), [
     ['D1', 'S', '2', '100', '4'], ['D2', 'S', '3', '10', '0'], ['D2', 'T', '3', '20', '0'],
   ]);
   // A table without these columns has one row for each already.
-  const plain = [{ case: 'D1', allele_name: 'S', count: '5' }, { case: 'D1', allele_name: 'T', count: '6' }];
+  const plain = [{ donor: 'D1', allele_name: 'S', count: '5' }, { donor: 'D1', allele_name: 'T', count: '6' }];
   assert.deepEqual(onePerDonor(plain), plain);
 });
 
@@ -56,7 +56,7 @@ test('the plate counts a sequence of a well once, and says of a donor whose well
   assert.deepEqual([...model.wells.values()].map((well) => well.isPlaced), [true, true, true]);
 
   // A donor known from its genotypes alone is drawn in a free place, which is not its well.
-  model.addGenotypes(tableOf([{ case: 'D9', gene: 'S', genotype: 'homozygous', allele_1: 'S', allele_2: '' }]));
+  model.addGenotypes(tableOf([{ donor: 'D9', gene: 'S', genotype: 'homozygous', allele_1: 'S', allele_2: '' }]));
   assert.deepEqual([...model.wells.values()].map((well) => [well.donor, well.isPlaced]), [['D1', true], ['D1', true], ['D2', true], ['D9', false]]);
 });
 

@@ -93,12 +93,12 @@ The index sheet has three columns, in this order, with these names in the
 first line:
 
 ```
-forward_index	reverse_index	case
+forward_index	reverse_index	donor
 TTGGAAATAG	CAACGGGCAC	D1
 ACCTGGTTCA	GGTACATTGC	D2
 ```
 
-`case` is your name for the donor; it is carried into every later table.
+`donor` holds your name for the donor; it is carried into every later table.
 
 ```
 immunediscover preprocess demultiplex plate.fastq.gz indices.tsv demux.tsv
@@ -217,7 +217,7 @@ Write the sequences that are not in the database, and were found in at
 least two donors, to a FASTA file:
 
 ```
-immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-donors 2
 ```
 
 `--not-in IGHV.fasta` leaves out every sequence that the database

@@ -175,7 +175,7 @@ pub(super) fn assigned_reads(
     let read_rows: Vec<usize> = kept_rows.iter().map(|&r| rows[r]).collect();
     let assigned = Frame::from_columns([
         ("well", reads.column("well")?.take(&read_rows)),
-        ("case", reads.column("case")?.take(&read_rows)),
+        ("donor", reads.column("donor")?.take(&read_rows)),
         (
             "sseqid",
             Column::from_strings(kept_rows.iter().map(|&r| matches[r].searched.as_str())),

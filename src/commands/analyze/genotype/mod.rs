@@ -3,7 +3,7 @@
 //!
 //! An allele of a donor is a sequence with all its reads, whatever
 //! stands beside it in the reads and however many rows the table has for
-//! it ([`alleles`]). A donor is a `case`: one in two wells has the reads
+//! it ([`alleles`]). A donor is a name of the column `donor`: one in two wells has the reads
 //! of both.
 
 pub mod alleles;
@@ -27,7 +27,7 @@ use crate::{info, warn};
 pub struct GenotypeParams {
     pub input: PathBuf,
     pub output: PathBuf,
-    pub case_column: String,
+    pub donor_column: String,
     pub allele_column: String,
     pub gene_column: String,
     pub limits: Limits,
@@ -50,7 +50,7 @@ fn needs(params: &GenotypeParams) -> Needs<'_> {
     Needs {
         gene: Some(&params.gene_column),
         count: true,
-        ..Needs::names(&params.case_column, &params.allele_column)
+        ..Needs::names(&params.donor_column, &params.allele_column)
     }
 }
 
@@ -81,7 +81,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     let rows: Vec<Row<'_>> = read
         .iter()
         .map(|row| Row {
-            donor: &row.case,
+            donor: &row.donor,
             gene: &row.gene,
             well: &row.well,
             name: &row.allele,
@@ -100,7 +100,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
         counted(found, "allele", "alleles")
     );
 
-    let mut cases = Vec::new();
+    let mut donors = Vec::new();
     let mut genes = Vec::new();
     let mut calls: Vec<GenotypeCall> = Vec::new();
     let mut novel_flags: Vec<(Option<bool>, Option<bool>)> = Vec::new();
@@ -121,7 +121,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
             one_name.push((carried.donor, carried.gene, pair[0].name));
         }
         considered += enough.len();
-        cases.push(carried.donor);
+        donors.push(carried.donor);
         genes.push(carried.gene);
         let labelled: Vec<(String, i64)> = enough
             .iter()
@@ -150,7 +150,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
     }
 
     let mut results = Frame::from_columns([
-        ("case", Column::from_strings(cases)),
+        ("donor", Column::from_strings(donors)),
         ("gene", Column::from_strings(genes)),
         (
             "genotype",
@@ -248,7 +248,7 @@ pub fn call_genotypes(params: &GenotypeParams) -> Result<Frame> {
 pub fn run(params: &GenotypeParams) -> Result<()> {
     let mut inputs = vec![
         Input::table(&params.input, "alleles found per donor").columns(&[
-            &params.case_column,
+            &params.donor_column,
             &params.allele_column,
             &params.gene_column,
             COUNT,

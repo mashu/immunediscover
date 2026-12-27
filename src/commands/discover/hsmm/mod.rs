@@ -475,7 +475,7 @@ pub fn run(params: &HsmmParams) -> Result<Frame> {
     // By donor, and within a donor by gene and name: an order that the
     // order of the reads has no part in.
     let mut collapsed =
-        collapsed.sorted_asc(&["case", "well", "gene", "allele_name", "sequence"])?;
+        collapsed.sorted_asc(&["donor", "well", "gene", "allele_name", "sequence"])?;
     // The plate and evidence columns rest on everything that was found,
     // before the thresholds on what is reported.
     let found = collapsed.clone();

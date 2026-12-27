@@ -195,6 +195,9 @@ fn describe_missing_column(file: Option<&str>, column: &str, available: &[String
     if available.is_empty() {
         return format!("{place}; the table has no columns at all");
     }
+    if let Some(note) = crate::renamed::column_note(column, available) {
+        return format!("{place}. {note}");
+    }
     let near = nearest_name(column, available)
         .map(|name| format!(" Did you mean '{name}'?"))
         .unwrap_or_default();
@@ -238,27 +241,27 @@ mod tests {
         let error = Error::MissingColumn {
             file: Some("plate.tsv".to_string()),
             column: "allele_nmae".to_string(),
-            available: names(&["well", "case", "allele_name"]),
+            available: names(&["well", "donor", "allele_name"]),
         };
         assert_eq!(
             error.to_string(),
             "plate.tsv: there is no column 'allele_nmae'. Did you mean 'allele_name'? \
-             The table has the columns: well, case, allele_name"
+             The table has the columns: well, donor, allele_name"
         );
         let error = Error::MissingColumn {
             file: None,
-            column: "Case".to_string(),
-            available: names(&["well", "case"]),
+            column: "Donor".to_string(),
+            available: names(&["well", "donor"]),
         };
-        assert!(error.to_string().contains("Did you mean 'case'?"));
+        assert!(error.to_string().contains("Did you mean 'donor'?"));
         let error = Error::MissingColumn {
             file: None,
             column: "zzz".to_string(),
-            available: names(&["well", "case"]),
+            available: names(&["well", "donor"]),
         };
         assert_eq!(
             error.to_string(),
-            "there is no column 'zzz'. The table has the columns: well, case"
+            "there is no column 'zzz'. The table has the columns: well, donor"
         );
     }
 

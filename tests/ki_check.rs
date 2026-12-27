@@ -111,7 +111,7 @@ fn check_folder(root: &Path) -> [String; 3] {
     std::fs::write(root.join(V_FASTA), v_fasta).unwrap();
 
     let (d, j) = (d_segment(), j_segment());
-    let mut reads = String::from("well\tcase\tname\tgenomic_sequence\n");
+    let mut reads = String::from("well\tdonor\tname\tgenomic_sequence\n");
     let mut number = 0;
     d.reads(&mut reads, &mut number);
     j.reads(&mut reads, &mut number);

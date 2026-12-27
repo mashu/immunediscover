@@ -165,7 +165,7 @@ def written(panel, reads, path):
     """The reads as `preprocess demultiplex` writes them."""
     # The file is read once and thrown away: packed fast, not small.
     with gzip.open(path, "wt", compresslevel=1) as out:
-        out.write("well\tcase\tname\tgenomic_sequence\texpected_errors\n")
+        out.write("well\tdonor\tname\tgenomic_sequence\texpected_errors\n")
         number = 0
         for well, donor in enumerate(sorted(reads), 1):
             for (gene, at), count in sorted(reads[donor].items()):
@@ -182,7 +182,7 @@ def marks(table):
     with gzip.open(table, "rt") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             if row["donor_possible_spill"] == "true":
-                said[row["case"]] = row["donor_spill_from"].split(";")
+                said[row["donor"]] = row["donor_spill_from"].split(";")
     return said
 
 

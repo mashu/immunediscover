@@ -35,12 +35,12 @@ use crate::seq::dna::other_letter;
 use crate::{info, warn};
 
 /// The columns `discover alleles` needs of every read.
-const NEEDED: [&str; 4] = ["well", "case", "name", "genomic_sequence"];
+const NEEDED: [&str; 4] = ["well", "donor", "name", "genomic_sequence"];
 
 /// The bases of reads in upper case, as every command compares them. A
 /// table written by `preprocess demultiplex` holds them so; one made by
 /// hand or by another program may not.
-fn upper_case(bases: &mut [Option<String>]) {
+fn upper_donor(bases: &mut [Option<String>]) {
     bases
         .iter_mut()
         .flatten()
@@ -106,8 +106,8 @@ pub struct ReadBases<'a> {
 /// What a pass over the reads calls with every portion of them.
 pub type EachRead<'a> = dyn FnMut(&[ReadBases]) -> Result<()> + 'a;
 
-/// Numbers the donors of a table. A donor is a case in a well, as they
-/// are written: the same case in two wells is counted twice, as in the
+/// Numbers the donors of a table. A donor is a name of the column `donor` in a
+/// well, as it is written: the same donor in two wells is counted twice, as in the
 /// result of the run.
 #[derive(Debug, Default)]
 struct Donors {
@@ -116,8 +116,8 @@ struct Donors {
 }
 
 impl Donors {
-    fn number(&mut self, well: &str, case: &str) -> Donor {
-        if let Some(&number) = self.of_well.get(well).and_then(|cases| cases.get(case)) {
+    fn number(&mut self, well: &str, donor: &str) -> Donor {
+        if let Some(&number) = self.of_well.get(well).and_then(|donors| donors.get(donor)) {
             return number;
         }
         let number = self.met;
@@ -125,7 +125,7 @@ impl Donors {
         self.of_well
             .entry(well.to_string())
             .or_default()
-            .insert(case.to_string(), number);
+            .insert(donor.to_string(), number);
         number
     }
 
@@ -134,7 +134,7 @@ impl Donors {
     fn reads<'a>(
         &mut self,
         wells: &[Option<String>],
-        cases: &[Option<String>],
+        donors: &[Option<String>],
         bases: &'a [Option<String>],
         kept: impl Fn(usize, &str) -> bool,
     ) -> Vec<ReadBases<'a>> {
@@ -143,8 +143,8 @@ impl Donors {
         for (row, cell) in bases.iter().enumerate() {
             let bases = text(cell);
             if kept(row, bases) {
-                let (well, case) = (wells[row].as_deref(), cases[row].as_deref());
-                let donor = self.number(well.unwrap_or(""), case.unwrap_or(""));
+                let (well, donor) = (wells[row].as_deref(), donors[row].as_deref());
+                let donor = self.number(well.unwrap_or(""), donor.unwrap_or(""));
                 reads.push(ReadBases { donor, bases });
             }
         }
@@ -201,7 +201,7 @@ impl ReadsHeld {
 impl Plate {
     /// The table at `path`, in memory. The name and the bases of a read
     /// are text, whatever they look like, and the bases are in upper
-    /// case. Of the rows that hold the same read only the first is kept,
+    /// donor. Of the rows that hold the same read only the first is kept,
     /// and of the reads only those written with bases; how many were left
     /// out is said once of each, as a warning.
     pub fn whole(path: &Path) -> Result<Plate> {
@@ -231,7 +231,7 @@ impl Plate {
         }
         if reads.has_column("genomic_sequence") {
             let mut bases = reads.strs("genomic_sequence")?.to_vec();
-            upper_case(&mut bases);
+            upper_donor(&mut bases);
             reads.set_column("genomic_sequence", Column::Str(bases))?;
         }
         if NEEDED.iter().all(|column| reads.has_column(column)) {
@@ -249,7 +249,7 @@ impl Plate {
                 let again = MetReads::default().meet_rows(
                     path,
                     0,
-                    [&text("well")?, &text("case")?, names, bases],
+                    [&text("well")?, &text("donor")?, names, bases],
                 )?;
                 (0..again.len()).filter(|&row| !again[row]).collect()
             };
@@ -293,8 +293,8 @@ impl Plate {
                 let text = |column: &str| -> Result<Vec<Option<String>>> {
                     Ok(reads.written(column)?.into_iter().map(Some).collect())
                 };
-                let (wells, cases) = (text("well")?, text("case")?);
-                each(&Donors::default().reads(&wells, &cases, bases, |_, _| true))
+                let (wells, donors) = (text("well")?, text("donor")?);
+                each(&Donors::default().reads(&wells, &donors, bases, |_, _| true))
             }
             Plate::Portions(index) => index.for_each_bases(each),
         }
@@ -352,13 +352,13 @@ impl Labels {
 pub struct ReadIndex {
     path: PathBuf,
     well: Labels,
-    case: Labels,
+    donor: Labels,
     /// The expected errors of every read, if the table has them.
     expected_errors: Option<Vec<Option<f64>>>,
 }
 
 /// A portion of the reads: the table of its reads with the columns
-/// `well`, `case`, `name` and `genomic_sequence`, typed as in the whole
+/// `well`, `donor`, `name` and `genomic_sequence`, typed as in the whole
 /// table, and their expected errors.
 pub struct Portion<'a> {
     pub reads: Frame,
@@ -380,7 +380,7 @@ impl ReadIndex {
         let origin = path.display().to_string();
         let mut at: Option<([usize; 4], Option<usize>)> = None;
         let mut well = Labels::default();
-        let mut case = Labels::default();
+        let mut donor = Labels::default();
         let mut errors: Vec<Option<f64>> = Vec::new();
         // The reads met so far ([`MetReads`]).
         let mut met = MetReads::default();
@@ -388,7 +388,7 @@ impl ReadIndex {
         let mut rows = 0usize;
         let mut plain = true;
         for_each_piece(path, &ReadOptions::tsv(), |header, mut cells| {
-            let ([well_at, case_at, name_at, bases_at], errors_at) = match at {
+            let ([well_at, donor_at, name_at, bases_at], errors_at) = match at {
                 Some(at) => at,
                 None => {
                     // A missing column is reported with the file it is missing from.
@@ -408,7 +408,7 @@ impl ReadIndex {
                 rows,
                 [
                     &cells[well_at],
-                    &cells[case_at],
+                    &cells[donor_at],
                     &cells[name_at],
                     &cells[bases_at],
                 ],
@@ -421,14 +421,14 @@ impl ReadIndex {
             let again = met.meet_rows(
                 path,
                 rows,
-                [&cells[well_at], &cells[case_at], &cells[name_at], &bases],
+                [&cells[well_at], &cells[donor_at], &cells[name_at], &bases],
             )?;
             rows += bases.len();
-            upper_case(&mut bases);
+            upper_donor(&mut bases);
             // Neither is passed on, and the table is read whole
             // afterwards, where what was left out is counted and said.
             let kept = |row: usize, bases: &str| !again[row] && other_letter(bases).is_none();
-            let reads = donors.reads(&cells[well_at], &cells[case_at], &bases, kept);
+            let reads = donors.reads(&cells[well_at], &cells[donor_at], &bases, kept);
             plain &= reads.len() == bases.len();
             each(&reads)?;
             if !plain {
@@ -447,18 +447,18 @@ impl ReadIndex {
                 }
             }
             well.add(std::mem::take(&mut cells[well_at]));
-            case.add(std::mem::take(&mut cells[case_at]));
+            donor.add(std::mem::take(&mut cells[donor_at]));
             Ok(())
         })?;
         if !plain || rows == 0 {
             return Ok(None);
         }
         well.finish(false);
-        case.finish(true);
+        donor.finish(true);
         Ok(Some(ReadIndex {
             path: path.to_path_buf(),
             well,
-            case,
+            donor,
             expected_errors: at.and_then(|(_, errors_at)| errors_at).map(|_| errors),
         }))
     }
@@ -478,17 +478,17 @@ impl ReadIndex {
         let mut at: Option<[usize; 3]> = None;
         let mut donors = Donors::default();
         for_each_piece(&self.path, &ReadOptions::tsv(), |header, mut cells| {
-            let [well_at, case_at, bases_at] = match at {
+            let [well_at, donor_at, bases_at] = match at {
                 Some(at) => at,
                 None => *at.insert([
                     place_of(header, "well")?,
-                    place_of(header, "case")?,
+                    place_of(header, "donor")?,
                     place_of(header, "genomic_sequence")?,
                 ]),
             };
             let mut bases = std::mem::take(&mut cells[bases_at]);
-            upper_case(&mut bases);
-            each(&donors.reads(&cells[well_at], &cells[case_at], &bases, |_, _| true))
+            upper_donor(&mut bases);
+            each(&donors.reads(&cells[well_at], &cells[donor_at], &bases, |_, _| true))
         })
     }
 
@@ -508,7 +508,7 @@ impl ReadIndex {
             let names = std::mem::take(&mut cells[name_at]);
             let mut bases = std::mem::take(&mut cells[bases_at]);
             drop(cells);
-            upper_case(&mut bases);
+            upper_donor(&mut bases);
             let reads = first..first + names.len();
             if reads.end > self.len() {
                 return Err(changed_while_running());
@@ -517,7 +517,7 @@ impl ReadIndex {
             each(Portion {
                 reads: Frame::from_columns([
                     ("well", self.well.of(reads.clone())),
-                    ("case", self.case.of(reads.clone())),
+                    ("donor", self.donor.of(reads.clone())),
                     ("name", Column::Str(names)),
                     ("genomic_sequence", Column::Str(bases)),
                 ])?,
@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn a_portion_is_the_part_of_the_whole_table() {
         let lines = [
-            "well\tcase\tname\tgenomic_sequence\texpected_errors",
+            "well\tdonor\tname\tgenomic_sequence\texpected_errors",
             "2\tD1\tr1\tACGT\t0.5",
             "10\tD2\tr2\tGGCC\t1",
             "2\tD1\tr3\tTTAA\t",
@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn a_row_that_repeats_an_earlier_row_is_the_same_read() {
         let (plate, seen) = open(&table(&[
-            "well\tcase\tname\tgenomic_sequence",
+            "well\tdonor\tname\tgenomic_sequence",
             "1\tD1\tr1\tACGT",
             "1\tD1\tr2\tTTTT",
             "1\tD1\tr1\tacgt",
@@ -640,7 +640,7 @@ mod tests {
     /// a name was a read, so the second donor lost its reads.)
     #[test]
     fn two_reads_under_one_name_are_refused_either_way_the_table_is_read() {
-        let header = "well\tcase\tname\tgenomic_sequence";
+        let header = "well\tdonor\tname\tgenomic_sequence";
         for (rows, line) in [
             // Another donor in another well.
             (["1\tD1\tr1\tACGT", "1\tD1\tr2\tTTTT", "2\tD2\tr1\tACGT"], 4),
@@ -666,7 +666,7 @@ mod tests {
 
     #[test]
     fn a_row_without_a_name_or_without_bases_is_refused() {
-        let header = "well\tcase\tname\tgenomic_sequence";
+        let header = "well\tdonor\tname\tgenomic_sequence";
         for (lines, fault) in [
             (
                 [header, "1\tD1\tr1\tACGT", "1\tD1\t\tGGCC"],
@@ -678,7 +678,7 @@ mod tests {
             ),
             (
                 [header, "1\tD1\tr1\tACGT", "1\t\tr2\tGGCC"],
-                "line 3 has no donor in the column case",
+                "line 3 has no donor in the column donor",
             ),
             (
                 [header, "\tD1\tr1\tACGT", "1\tD1\tr2\tGGCC"],
@@ -702,7 +702,7 @@ mod tests {
         // 7 and 007 are two reads, 12.1 and 12.10 two donors, and bases
         // in lower case are bases: the same either way the table is read.
         let file = table(&[
-            "well\tcase\tname\tgenomic_sequence",
+            "well\tdonor\tname\tgenomic_sequence",
             "1\t12.1\t7\tacgt",
             "1\t12.10\t007\tGGCC",
             "2\t3\t8\tTTaa",
@@ -724,7 +724,7 @@ mod tests {
                 .cloned()
                 .collect()
         };
-        assert_eq!(text("case"), ["12.1", "12.10", "3"]);
+        assert_eq!(text("donor"), ["12.1", "12.10", "3"]);
         assert_eq!(text("name"), ["7", "007", "8"]);
         assert_eq!(text("genomic_sequence"), ["ACGT", "GGCC", "TTAA"]);
         index
@@ -742,10 +742,10 @@ mod tests {
 
     #[test]
     fn every_read_comes_with_its_donor() {
-        // The same case in two wells is two donors. The table with a row
+        // The same donor in two wells is two donors. The table with a row
         // that repeats a read is held whole, the other one is not.
         let mut lines = vec![
-            "well\tcase\tname\tgenomic_sequence",
+            "well\tdonor\tname\tgenomic_sequence",
             "1\tD1\tr1\tACGT",
             "2\tD1\tr2\tACGT",
             "1\tD2\tr3\tACGT",
@@ -776,7 +776,7 @@ mod tests {
 
     #[test]
     fn a_table_without_reads_is_read_whole() {
-        let (plate, seen) = open(&table(&["well\tcase\tname\tgenomic_sequence"]));
+        let (plate, seen) = open(&table(&["well\tdonor\tname\tgenomic_sequence"]));
         assert!(seen.is_empty());
         assert!(matches!(plate, Plate::Whole(reads) if reads.nrows() == 0));
     }

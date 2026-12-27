@@ -23,7 +23,7 @@ pub(super) fn write_input(out: &mut String, plate: &Plate) {
     let _ = writeln!(out, "== Input");
     let _ = writeln!(
         out,
-        "wells (well + case): {}   donors (case): {}   genes: {}   sequence-in-well rows: {}",
+        "wells (well + donor): {}   donors: {}   genes: {}   sequence-in-well rows: {}",
         plate.wells.len(),
         plate.wells.donors(),
         plate.models.amplification.genes.len(),

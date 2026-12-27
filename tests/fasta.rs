@@ -27,7 +27,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
         at,
         "novel.tsv",
         format!(
-            "case\tallele_name\tsequence\n\
+            "donor\tallele_name\tsequence\n\
              D01\tIGHV1-1*01\t{first}\n\
              D02\tIGHV1-1*01\t{first}\n\
              D03\tIGHV1-1*02\t{second}\n"
@@ -43,7 +43,7 @@ fn a_plate_without_new_alleles_passes_every_step_of_the_workflow() {
             "novel.fasta",
             "--not-in",
             "db.fasta",
-            "--min-cases",
+            "--min-donors",
             "2",
         ],
     );

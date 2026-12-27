@@ -38,8 +38,8 @@ pub struct Well {
     pub forward: Index,
     pub reverse: Index,
     /// The donor in the well.
-    pub case: String,
-    /// Whether the donor of the well was asked for (`--case-pattern`).
+    pub donor: String,
+    /// Whether the donor of the well was asked for (`--donor-pattern`).
     pub kept: bool,
 }
 
@@ -61,17 +61,17 @@ impl Well {
 
 /// The wells of the sheet that take reads. A row without indices stands
 /// for a well that is not used: it keeps its number and takes no read.
-/// With `keep_case`, a well is marked as kept when the pattern is found
+/// With `keep_donor`, a well is marked as kept when the pattern is found
 /// in the name of its donor; without, every well is kept.
-pub fn wells_of(sheet: &[SheetRow], keep_case: Option<&Regex>) -> Result<Vec<Well>> {
+pub fn wells_of(sheet: &[SheetRow], keep_donor: Option<&Regex>) -> Result<Vec<Well>> {
     sheet
         .iter()
         .enumerate()
         .filter(|(_, row)| row.is_used())
         .map(|(at, row)| {
-            let kept = match keep_case {
+            let kept = match keep_donor {
                 None => true,
-                Some(pattern) => pattern.is_match(&row.case).map_err(|e| Error::Regex {
+                Some(pattern) => pattern.is_match(&row.donor).map_err(|e| Error::Regex {
                     pattern: pattern.as_str().to_string(),
                     message: e.to_string(),
                 })?,
@@ -80,7 +80,7 @@ pub fn wells_of(sheet: &[SheetRow], keep_case: Option<&Regex>) -> Result<Vec<Wel
                 number: at + 1,
                 forward: Index::new(&row.forward_index),
                 reverse: Index::new(&row.reverse_index),
-                case: row.case.clone(),
+                donor: row.donor.clone(),
                 kept,
             })
         })
@@ -105,11 +105,11 @@ pub fn well_of<'a>(
 mod tests {
     use super::*;
 
-    fn row(forward: &str, reverse: &str, case: &str) -> SheetRow {
+    fn row(forward: &str, reverse: &str, donor: &str) -> SheetRow {
         SheetRow {
             forward_index: forward.to_string(),
             reverse_index: reverse.to_string(),
-            case: case.to_string(),
+            donor: donor.to_string(),
         }
     }
 
@@ -137,7 +137,7 @@ mod tests {
         let wells = wells();
         let numbers: Vec<usize> = wells.iter().map(|well| well.number).collect();
         assert_eq!(numbers, [1, 2, 4, 5]);
-        assert_eq!(wells[2].case, "D4");
+        assert_eq!(wells[2].donor, "D4");
         assert!(wells.iter().all(|well| well.kept));
         assert_eq!(wells[0].forward, Index::new("AACG"));
         assert_eq!(wells[0].reverse, Index::new("GGTA"));

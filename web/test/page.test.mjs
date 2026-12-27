@@ -17,7 +17,7 @@ import { loadBuiltIn } from '../js/database.js';
 import { FROM_DATABASE } from '../js/files.js';
 import { Engine, ONE_THREAD } from '../js/engine.js';
 import { nothing, withNames } from '../js/excluded.js';
-import { Keeping } from '../js/keeping.js';
+import { Keeping, namedNow } from '../js/keeping.js';
 import { MemoryFolder } from '../js/kept.js';
 import { ofPage } from '../js/latest.js';
 import { STEPS, stepById } from '../js/pipeline.js';
@@ -136,7 +136,7 @@ test('files are added with where they come from, and another analysis has none o
   const { analysis } = page;
   let changes = 0;
   page.addEventListener('change', () => { changes += 1; });
-  assert.deepEqual(analysis.addFiles([new File(['case\n'], 'indices.tsv')]), ['indices.tsv']);
+  assert.deepEqual(analysis.addFiles([new File(['donor\n'], 'indices.tsv')]), ['indices.tsv']);
   assert.deepEqual(analysis.addFiles([]), []);
   assert.equal(changes, 1);
   assert.deepEqual([analysis.files.all.get('indices.tsv').from, analysis.files.all.get('indices.tsv').added], ['you', 1]);
@@ -263,7 +263,7 @@ test('an analysis is kept after a change, begun anew, opened again and deleted',
   await keeping.keepNow();
   assert.equal(page.analysis.id, null);
 
-  page.analysis.addFiles([new File(['case\tforward_index\treverse_index\nD1\tACGT\tTTGA\n'], 'indices.tsv')]);
+  page.analysis.addFiles([new File(['donor\tforward_index\treverse_index\nD1\tACGT\tTTGA\n'], 'indices.tsv')]);
   namePlate(page.analysis, 'plate7');
   await keeping.keepNow();
   const { id } = page.analysis;
@@ -420,4 +420,10 @@ test('every constant of another module that a module names is imported there', a
     for (const [, used] of plain.matchAll(/(?<![.\w$])([A-Z][A-Z_\d]+)\b(?!\s*:)/g)) if (exported.has(used) && !known.has(used)) missing.push(`${name}: ${used}`);
   }
   assert.deepEqual([...new Set(missing)], []);
+});
+
+test('what was entered in a form of an earlier version is kept under the names of the options now', () => {
+  assert.deepEqual(namedNow({ case_pattern: '^D', min_count: '3' }), { donor_pattern: '^D', min_count: '3' });
+  assert.deepEqual(namedNow({ min_cases: '2', case_column: 'name' }), { min_donors: '2', donor_column: 'name' });
+  assert.deepEqual(namedNow(undefined), {});
 });

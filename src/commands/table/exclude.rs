@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use memchr::memmem;
 
 use super::common::{same_file, split_list};
-use crate::columns::CASE;
+use crate::columns::DONOR;
 use crate::commands::fasta::records::{self, name_and_rest};
 use crate::error::{Error, Result};
 use crate::frame::{Column, Frame};
@@ -373,7 +373,7 @@ impl Places {
         };
         let by_sequence = params.fasta.is_some();
         Ok(Places {
-            donor: place(CASE, !donors.is_empty())?,
+            donor: place(DONOR, !donors.is_empty())?,
             name: place(&params.name_column, !alleles.is_empty() || by_sequence)?,
             sequence: sequence_columns
                 .iter()
@@ -394,7 +394,7 @@ pub fn run(params: &ExcludeParams) -> Result<()> {
     let sequence_columns = split_list(&params.sequence_column);
     let mut columns: Vec<&str> = Vec::new();
     if !donors.is_empty() {
-        columns.push(CASE);
+        columns.push(DONOR);
     }
     if !alleles.is_empty() || params.fasta.is_some() {
         columns.push(&params.name_column);

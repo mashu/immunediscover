@@ -7,7 +7,7 @@
 // from the disk are not copied when they are large: they are still on
 // the disk, and only the steps that read them need them again.
 //
-// A page that `immunediscover serve --workdir` hands out keeps them in
+// A page that `immunediscover serve --work-dir` hands out keeps them in
 // a folder of the computer that serves it instead, laid out in the same
 // way: every browser that opens the page finds them there, and they are
 // files that can be copied from that folder. No file larger than 500 MB

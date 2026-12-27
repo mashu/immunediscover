@@ -17,8 +17,8 @@ use crate::frame::Frame;
 use crate::io::tsv::{read_table, ReadOptions};
 use crate::seq::gene_of;
 
-/// How a well is keyed: by its well and the case (the donor) it holds.
-/// Two wells with the same case hold the same donor.
+/// How a well is keyed: by its well and the donor it holds.
+/// Two wells with the same donor are one donor.
 pub type Donor = (String, String);
 
 /// How a cluster table names the nearest database allele, the sequence
@@ -50,7 +50,7 @@ pub enum Reads {
 #[derive(Debug, Clone, Copy)]
 pub struct Row<'a> {
     pub well: &'a str,
-    pub case: &'a str,
+    pub donor: &'a str,
     pub gene: &'a str,
     /// The database allele the row names the sequence after.
     pub nearest: &'a str,
@@ -93,9 +93,9 @@ impl<'a> Observations<'a> {
         if row.sequence.is_empty() {
             return;
         }
-        let well = *self.wells.entry((row.well, row.case)).or_insert_with(|| {
+        let well = *self.wells.entry((row.well, row.donor)).or_insert_with(|| {
             self.donors
-                .push((row.well.to_string(), row.case.to_string()));
+                .push((row.well.to_string(), row.donor.to_string()));
             self.donors.len() - 1
         });
         let i = *self.index.entry((well, row.sequence)).or_insert_with(|| {
@@ -134,7 +134,7 @@ impl<'a> Observations<'a> {
         o.db_distance = o.db_distance.min(row.db_distance);
     }
 
-    /// The observations, and well and case of every well in the order of
+    /// The observations, and well and donor of every well in the order of
     /// the well numbers of the observations.
     ///
     /// A sequence has one name, and so one gene, on the whole plate: the
@@ -180,7 +180,7 @@ pub fn read_clusters(
     path: &Path,
     columns: &ClusterColumns<'_>,
 ) -> Result<(Vec<Observation>, Wells)> {
-    let options = ["well", "case", columns.nearest, columns.sequence]
+    let options = ["well", "donor", columns.nearest, columns.sequence]
         .iter()
         .fold(ReadOptions::tsv(), |options, column| {
             options.text_column(column)
@@ -199,15 +199,15 @@ pub fn from_clusters(
     Ok((observations, Wells::of(&keys)))
 }
 
-/// As [`from_clusters`], with the well and case of every well, in the
+/// As [`from_clusters`], with the well and donor of every well, in the
 /// order of the well numbers of the observations.
 pub fn from_clusters_with_donors(
     clusters: &Frame,
     columns: &ClusterColumns<'_>,
 ) -> Result<(Vec<Observation>, Vec<Donor>)> {
-    let (wells, cases, hits, sequences) = (
+    let (wells, donors, hits, sequences) = (
         clusters.written("well")?,
-        clusters.written("case")?,
+        clusters.written("donor")?,
         clusters.written(columns.nearest)?,
         clusters.written(columns.sequence)?,
     );
@@ -220,7 +220,7 @@ pub fn from_clusters_with_donors(
         let full = full_counts[row].unwrap_or(0).max(0) as u64;
         observations.add(Row {
             well: &wells[row],
-            case: &cases[row],
+            donor: &donors[row],
             gene: gene_of(&hits[row]),
             nearest: &hits[row],
             sequence: &sequences[row],
@@ -243,7 +243,10 @@ mod tests {
     fn variants_collapse_to_one_observation_per_sequence_and_well() {
         let clusters = Frame::from_columns([
             ("well", Column::from_ints([1, 1, 1, 2, 1])),
-            ("case", Column::from_strings(["D1", "D1", "D1", "D2", "D1"])),
+            (
+                "donor",
+                Column::from_strings(["D1", "D1", "D1", "D2", "D1"]),
+            ),
             (
                 "sseqid",
                 Column::from_strings(["A*01", "A*01", "A*02", "A*01", "A*01"]),
@@ -275,7 +278,7 @@ mod tests {
         // A, with more reads altogether.
         let clusters = Frame::from_columns([
             ("well", Column::from_ints([1, 2, 3])),
-            ("case", Column::from_strings(["D1", "D2", "D3"])),
+            ("donor", Column::from_strings(["D1", "D2", "D3"])),
             ("sseqid", Column::from_strings(["A*01", "B*01", "A*01"])),
             ("full_count", Column::from_ints([6, 8, 5])),
             ("full_ratio", Column::from_floats([1.0, 1.0, 1.0])),

@@ -459,7 +459,7 @@ mod tests {
         // What other files begin with.
         for line in [
             "",
-            "well\tcase\tname",
+            "well\tdonor\tname",
             "@read1",
             ">IGHV1-69*01",
             "2026-11-30 21:45:02",

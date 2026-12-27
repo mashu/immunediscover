@@ -10,7 +10,7 @@ later because of a mistyped file name.
 ```
 error: 2 files cannot be used:
   - alleles.fa (reads of the plate): this is a FASTA file, but a table is expected here (tab-separated, column names in the first line). It should be the file written by `immunediscover preprocess demultiplex`.
-  - plate.tsv.gz (known alleles): this is a table (columns: well, case, name, genomic_sequence), but a FASTA file is expected here (every sequence under a line like ">IGHV1-69*01").
+  - plate.tsv.gz (known alleles): this is a table (columns: well, donor, name, genomic_sequence), but a FASTA file is expected here (every sequence under a line like ">IGHV1-69*01").
 
 The files may have been given in the wrong order. The order is:
   immunediscover discover alleles [OPTIONS] <READS> <ALLELES> <OUTPUT>
@@ -38,7 +38,7 @@ there is to correct.
 | It holds something | `the file is empty`; `the table has column names but no rows` |
 | It is of the right kind | `this is a FASTA file, but a table is expected here`. Tables, FASTA and FASTQ files are told apart by their first lines, also when gzipped |
 | It can be unpacked | `the file cannot be unpacked; it seems to be damaged` |
-| A table has the needed columns | `the columns well, case are missing. The table has: ...` |
+| A table has the needed columns | `the columns well, donor are missing. The table has: ...` |
 | A column named with an option exists | `there is no column 'allele_nmae'. Did you mean 'allele_name'?` |
 | The result can be written | `the folder results does not exist; create it first`; `this is also an input file and would be overwritten`. The file that would be written counts, not the name as it was typed: for a `table` command `t.tsv` names the result `t.tsv.gz` |
 | `table collect` reads tables and not its own result | `the pattern '*.tsv.gz' also names this file, and it is not a table written by table collect`; `the table already has a column 'file'`. The result of an earlier run that the pattern names is left out, and the command says so |

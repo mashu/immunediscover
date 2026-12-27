@@ -66,7 +66,7 @@ pub struct Gene {
 pub struct Plate {
     pub genes: Vec<Gene>,
     pub novel: String,
-    /// `(forward index, reverse index, case)` per well.
+    /// `(forward index, reverse index, donor)` per well.
     pub indices: Vec<(String, String, String)>,
     /// `[donor][gene]`: the sequences on the two chromosomes.
     pub genotypes: Vec<Vec<[String; 2]>>,
@@ -146,9 +146,9 @@ impl Plate {
             let _ = writeln!(fastq, "@read{i}\n{read}\n+\n{}", "I".repeat(read.len()));
         }
         std::fs::write(dir.join("plate.fastq"), fastq).unwrap();
-        let mut sheet = String::from("forward_index\treverse_index\tcase\n");
-        for (forward, reverse, case) in &self.indices {
-            let _ = writeln!(sheet, "{forward}\t{reverse}\t{case}");
+        let mut sheet = String::from("forward_index\treverse_index\tdonor\n");
+        for (forward, reverse, donor) in &self.indices {
+            let _ = writeln!(sheet, "{forward}\t{reverse}\t{donor}");
         }
         std::fs::write(dir.join("indices.tsv"), sheet).unwrap();
         let mut database = String::new();

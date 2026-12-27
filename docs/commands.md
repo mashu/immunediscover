@@ -72,7 +72,7 @@ holds what is needed to see later what was done and to do it again:
 
 ```
 2026-11-30 21:45:02 [4711] $ immunediscover search exact demux.tsv.gz IGHV.fasta exact.tsv -g V
-2026-11-30 21:45:02 [4711]   version 0.16.0, in /data/plate1
+2026-11-30 21:45:02 [4711]   version 0.17.0, in /data/plate1
 2026-11-30 21:45:02 [4711]   Counting the alleles of IGHV.fasta that lie unchanged in the reads of demux.tsv.gz
 2026-11-30 21:45:02 [4711]   Reading demux.tsv.gz.
 2026-11-30 21:45:31 [4711] ! 2 of 94 wells have too few reads to say what one copy of a gene gives there (reads of fewer than 3 genes, or fewer than 5 reads for one copy of every gene). Their rows have no `copies` and no `evidence`.
@@ -369,7 +369,7 @@ Of 1,101,377 reads, 1,041,902 (94.6 %) were given to a donor
 ```
 
 With `--max-expected-errors` a further line counts the reads left out for
-their qualities, and with `--case-pattern` one counts the reads of the
+their qualities, and with `--donor-pattern` one counts the reads of the
 donors that were not asked for.
 
 Two warnings point to a cause when many reads carry no pair of indices:
@@ -420,7 +420,7 @@ twice, and is refused.
 | `--no-unassigned` | off | Do not write the reads without a pair of indices to a file; they are still counted. A file of them that the earlier run of the same result wrote is removed when this run has ended well ([when the results are put in place](#when-the-results-are-put-in-place)). |
 | `--max-expected-errors` | none | Leave out reads with more [expected errors](merge-pairs.md#expected-errors-of-a-read) than this (column `expected_errors`). With 1, the reads that are kept most likely hold no error. Without the option no read is left out for its qualities. Needs FASTQ reads, or FASTA reads with `ee=` in their names. Both carry the number to four decimal places, so the merged reads of one run keep the same reads as FASTQ and as FASTA. |
 | `--forward-array-index [SEQUENCE]` | off | For libraries with an array index: a further index that every read carries before the forward index of its well. Such a read starts with 2 bases, then the array index, then 24 bases, then the forward index of the sheet. Without the option no array index is expected. With `auto`, or the option alone, a sample of the reads is looked at to find out whether they have an array index and which is the most common one; that one is used, or none if the reads start with the forward index. With a DNA sequence, only reads with that array index are assigned; it is written like an index of the sheet (bases, and the letters for several bases) and is not a pattern. |
-| `--case-pattern` | none | Keep only the donors in whose name this pattern (regular expression) is found. It is looked for anywhere in the name: `D1` keeps D1, D10 and AD1. Write `^` for the start and `$` for the end of the name: `^D1$` keeps D1 alone, `^P2-` every donor whose name starts with P2-. The reads of the other donors are counted (`donor left out`) and written nowhere. A pattern that is found in no donor of the sheet is refused. |
+| `--donor-pattern` | none | Keep only the donors in whose name this pattern (regular expression) is found. It is looked for anywhere in the name: `D1` keeps D1, D10 and AD1. Write `^` for the start and `$` for the end of the name: `^D1$` keeps D1 alone, `^P2-` every donor whose name starts with P2-. The reads of the other donors are counted (`donor left out`) and written nowhere. A pattern that is found in no donor of the sheet is refused. |
 
 **Output** `demux.tsv.gz`: one row per read given to a donor. The table
 is written while the reads are split. Of every read in it the command
@@ -438,7 +438,7 @@ run of the same name wrote, also files it does not write again.
 
 | Column | Meaning |
 |---|---|
-| `well`, `case` | Where the read belongs. |
+| `well`, `donor` | Where the read belongs. |
 | `name` | Name of the read. |
 | `genomic_sequence` | The sequence of the read, whole: with its indices and, for a library with an array index, with what stands before them. |
 | `expected_errors` | The [expected number of errors](merge-pairs.md#expected-errors-of-a-read) of the read, from its qualities (FASTQ) or from `ee=` in its name (FASTA). Empty when neither is there. `search exact` and `discover alleles` carry it into their tables, as the mean and median over the reads of every row; nothing is decided by it. |
@@ -451,7 +451,7 @@ reads it, and the index can be deleted without harm. The commands of
 this program do not need it.
 
 **Output** `demux.tsv.wells.tsv`: one row per well of the index sheet
-that can take reads (without the donors that `--case-pattern` leaves
+that can take reads (without the donors that `--donor-pattern` leaves
 out). Check it for empty or weak wells, and for which pair of indices a
 well was told by. A well that got no read has the count 0 and nothing in
 the columns after it; the command warns of such wells, because no later
@@ -460,7 +460,7 @@ table has a row of them.
 | Column | Meaning |
 |---|---|
 | `well` | The row of the index sheet, from 1. |
-| `case` | The donor of that row. |
+| `donor` | The donor of that row. |
 | `forward_index`, `reverse_index` | The two indices of that row, as the sheet has them: the reads of the well start with the one and end with the other. |
 | `count` | Reads given to the well. |
 | `mean_length`, `std_length` | Mean and standard deviation of their lengths (that of a sample, divided by one less than the reads). `std_length` is empty for a well with a single read. |
@@ -474,7 +474,7 @@ outcome that occurred: `outcome` (`given to a donor`, `donor left out`,
 `too short`, `too many expected errors`, `no pair of indices`), its
 `reads` and their `share` of all reads. `given to a donor` is the number
 of rows of the table of reads; `donor left out` are the reads of donors
-that `--case-pattern` did not keep. When fewer than half of the reads
+that `--donor-pattern` did not keep. When fewer than half of the reads
 carry the pair of indices of a donor and pass the limits, the run warns
 of it.
 
@@ -559,7 +559,7 @@ reads an allele had in a donor.
 | `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`ratio`). Removes weak second alleles that are errors. |
 | `--min-full-count` | as `--min-count` | Minimum reads that show the allele with the same bases next to it (`full_count`; a read with one of these bases read differently [counts with the others](columns.md#counts)). It cannot be larger than `--min-count`, of which these reads are a part. An allele that passes `--min-count` and `--min-ratio` but has no version of the neighbouring bases with this many reads is not reported; a warning names such alleles and says in how many donors it happened. |
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
-| `--min-case-median-ratio` | 0.05 | Minimum for the reads of a donor relative to what a donor of the plate usually has (`case_to_cross_case_median_ratio`). A well below it is all but empty: what stands in it may have come from other wells, and of two alleles one can be missing by chance. Nothing of it is reported, and a warning names the well. 0 reports every well. |
+| `--min-donor-median-ratio` | 0.05 | Minimum for the reads of a donor relative to what a donor of the plate usually has (`donor_to_cross_donor_median_ratio`). A well below it is all but empty: what stands in it may have come from other wells, and of two alleles one can be missing by chance. Nothing of it is reported, and a warning names the well. 0 reports every well. |
 | `--min-allele-median-ratio` | 0.05 | Minimum for the allele's share of the donor's reads relative to the share it usually has across donors. Removes alleles present in a trace amount compared with other donors (cross-contamination). Shares are compared, not reads: a donor with few reads has few of every allele. |
 | `--min-gene-median-ratio` | 0.05 | The same for the whole gene. |
 | `--rss` | heptamer | Which parts of the recombination signal to report next to the allele: any of `heptamer`, `spacer`, `nonamer`, comma-separated. The spacer and the nonamer are cut by the length of the spacer of the gene ([The recombination signal](#the-recombination-signal)). For D genes every part is reported, on both sides. |
@@ -572,8 +572,8 @@ reads an allele had in a donor.
 | `--adjust-share` | 1 | With the option above: share of a gene's reads that must be clear of the border. |
 | `--reference-genes` | none | Reference genes; adds columns with counts relative to them ([below](#counts-relative-to-a-reference)). A gene can be named once, as the gene or as one of its alleles: the columns are named after the gene. A name under which no read can be counted is refused before the reads are read, with what the database holds instead: a gene or allele the database does not have, an allele that holds an `N`, or one whose reads are counted under another name of the same sequence. |
 | `--allele-thresholds` | none | Table of allele names with a minimum `allele_share_of_gene` for each ([format](inputs.md#per-allele-and-per-gene-limits-optional)); the name of a gene stands for all its alleles. The alleles listed are held to it instead of `--min-ratio` and `--min-full-ratio`, so an allele that is expected at a low share can be given a lower limit than the others. The command names the alleles this applies to. The table is checked before the reads are read: a name the database does not have, a name twice and a limit that is no share from 0 to 1 are refused with the line. |
-| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_case` for each; the name of an allele stands for that allele alone. Checked as the table above. |
-| `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`case_count`), and the three median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
+| `--gene-thresholds` | none | Table of gene names with a minimum `gene_share_of_donor` for each; the name of an allele stands for that allele alone. Checked as the table above. |
+| `--gene-prefix` | every gene | The genes whose reads are a donor's reads: those whose name starts with this text, for example `IG`. The others are control genes. They are reported like the rest, but their reads are not counted among the reads of a donor (`donor_count`), and the three median ratios are not applied to them. Without the option every gene of the database counts. A text that no allele name starts with is refused. |
 | `--compare-fasta` | none | A second FASTA; adds the column `in_compared_fasta`, saying whether each sequence is in it. |
 | `--write-unfiltered` | off | Also write every match before the thresholds, to `<output>.unfiltered.tsv.gz`, for troubleshooting. |
 | `--spill-output` | none | Also write what the marks of [possible spill-over](#possible-spill-over) rest on, to this file. |
@@ -597,10 +597,10 @@ defined once, in [Columns of the result tables](columns.md):
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `sequence` | [Identity](columns.md#identity). Every row is an allele of the database, so `allele_name` is its name there. |
+| `well`, `donor`, `gene`, `allele_name`, `sequence` | [Identity](columns.md#identity). Every row is an allele of the database, so `allele_name` is its name there. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). |
 | the neighbouring bases | This command's own columns, see below. |
-| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). The filters `--min-case-median-ratio`, `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
+| `gene_count`, `donor_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). The filters `--min-donor-median-ratio`, `--min-allele-median-ratio`, `--min-gene-median-ratio`, `--allele-thresholds` and `--gene-thresholds` act on these. |
 | `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as far as it can be said without sequences outside the database. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
@@ -806,13 +806,13 @@ other donor carries it.
 
 | Column | Meaning |
 |---|---|
-| `well`, `case`, `gene`, `allele_name` | The well and its donor, and the allele with few reads there. `well` is empty when the table of the command has no wells. |
+| `well`, `donor`, `gene`, `allele_name` | The well and its donor, and the allele with few reads there. `well` is empty when the table of the command has no wells. |
 | `count` | The reads of the allele in the well. |
 | `ratio` | Those reads beside the reads of the main allele of the gene in the well. |
 | `reads_share` | Those reads as a share of all reads of the well that show an allele. |
 | `reported` | `true` when the allele is in the table of the command as an allele of the donor, in any of its wells; `false` when the thresholds keep it out. |
 | `few_reads_elsewhere` | How often the other wells that do not carry the allele have few reads of it: 0.5 for one in two. The wells of which a well named for them explains the allele are left out, and half a well with and half a well without are added, so that it is never 0. The lower it is, the more an allele with few reads tells. |
-| `other_well`, `other_case` | A well of another donor that carries the allele as a main allele, and that donor. |
+| `other_well`, `other_donor` | A well of another donor that carries the allele as a main allele, and that donor. |
 | `other_count`, `other_reads_share` | The reads of the allele in that well, and their share of its reads. |
 | `share_times` | `other_reads_share` beside `reads_share`: how many times larger the share is there. |
 | `is_spill_from` | `true` when that well is the one named for the allele in `spill_from`. |
@@ -978,16 +978,16 @@ heptamer, built like every table of sequences
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the allele up to the heptamer; `nearest_allele` the database allele it is, or is nearest to. |
+| `well`, `donor`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the allele up to the heptamer; `nearest_allele` the database allele it is, or is nearest to. |
 | `count`, `ratio`, `full_count`, `full_ratio`, `flank_index` | [Counts](columns.md#counts). The heptamer takes the place of the neighbouring bases: `full_count` are the reads with this sequence and this heptamer. |
 | `heptamer` | The heptamer found after the sequence. Empty where none was recognised and the reads hold the database allele unchanged (rule 3 above). |
 | `ratio_within_allele` | `count` relative to the best sequence with the same `nearest_allele` in the donor. |
-| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
+| `gene_count`, `donor_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
 | `copies`, `donors_seen`, `carriers`, `segregates` | [Evidence](columns.md#evidence), as in `search exact`. |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality). |
 
 **Output** `hept.tsv.gz`, one row per read and sequence it shows, in the
-order of the reads: `well`, `case`, `nearest_allele`, `sequence` (the
+order of the reads: `well`, `donor`, `nearest_allele`, `sequence` (the
 allele as found, up to the heptamer), `full_match` and `trimmed_match`
 (positions in the read, first and last base counted from 1, of the
 allele as found up to the heptamer and of the shortened allele that
@@ -1221,7 +1221,7 @@ sequences ([Columns of the result tables](columns.md)):
 
 | Columns | What they are |
 |---|---|
-| `well`, `case`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the D gene found. |
+| `well`, `donor`, `gene`, `allele_name`, `nearest_allele`, `sequence`, `db_distance` | [Identity](columns.md#identity). `sequence` is the D gene found. |
 | `count`, `ratio` | [Counts](columns.md#counts). |
 | `pre_nonamer`, `pre_spacer`, `pre_heptamer`, `post_heptamer`, `post_spacer`, `post_nonamer` | The recombination signals found on both sides. |
 | `signal_log_odds` | Whether the signals of a D gene are there: how many times better the read fits the two heptamers and two nonamers of the model than bases drawn at random, as a power of ten (`--min-signal-log-odds`). See [below](#what-the-model-says-about-a-read). |
@@ -1229,7 +1229,7 @@ sequences ([Columns of the result tables](columns.md)):
 | `heptamer_prob_pre`, `heptamer_prob_post` | The probability the model gives the seven bases of the heptamer before and after the gene, 0 to 1: the product, over the seven positions, of how often the heptamers it learned from have that base there (`--min-heptamer-prob-pre`, `--min-heptamer-prob-post`). The usual heptamer scores highest; one unusual base lowers it several times. |
 | `heptamer_logp_pre`, `heptamer_logp_post` | The natural logarithm of `heptamer_prob_pre` and `heptamer_prob_post`. |
 | `log_path_prob`, `log_total_prob` | For diagnostics, natural logarithms: how many times more probable the read is with a gene at the place reported than drawn at random, and the same summed over every place tried. |
-| `gene_count`, `case_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
+| `gene_count`, `donor_count`, `allele_share_of_gene`, … | [The plate](columns.md#the-plate). |
 | `copies`, `evidence`, `relation`, `donors_seen`, `carriers`, `segregates`, `usual_parent_ratio` | [Evidence](columns.md#evidence). |
 | `expected_errors_mean`, `expected_errors_median` | [Read quality](columns.md#read-quality), over the reads in `count`. |
 
@@ -1426,7 +1426,7 @@ immunediscover analyze chimera novel.tsv.gz judged.tsv
 ```
 
 - `novel.tsv.gz`: the sequences per donor, for example the result of
-  `discover alleles` (columns `case`, `allele_name`, `sequence` and
+  `discover alleles` (columns `donor`, `allele_name`, `sequence` and
   `count`; `well` is used when it is there).
 - `judged.tsv`: where to write the table with the answers (`.gz` is
   added).
@@ -1444,7 +1444,7 @@ in that well. The two sequences it could be joined from are therefore
 looked for in the well of the row, and reads are compared there. A
 table without the column `well` is read as one well for every donor.
 
-- Where donors are counted, a donor is a `case`: a donor that sits in
+- Where donors are counted, a donor is a name in `donor`: a donor that sits in
   two wells is one donor.
 - A sequence that has several rows in a well is one sequence there, with
   the reads of the row that has the most (`count`) and the name of that
@@ -1765,7 +1765,7 @@ immunediscover analyze genotype exact.tsv.gz genotypes.tsv
 
 | Option | Default | What it is for |
 |---|---|---|
-| `--case-column` | case | Column with the donor. |
+| `--donor-column` | donor | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. |
 | `--gene-column` | gene | Column with the gene. |
 | `-c`, `--min-count` | 5 | Alleles with fewer reads in the donor are ignored. |
@@ -1824,7 +1824,7 @@ first names them:
 
 | Column | Meaning |
 |---|---|
-| `case`, `gene` | Donor and gene. |
+| `donor`, `gene` | Donor and gene. |
 | `genotype` | `homozygous` (one allele passes, with reads enough to have seen a second), `undecided` (one allele passes, with too few reads to tell), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome; more than two point to a duplicated gene, to reads from another well, or to an error that passed. |
 | `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` is empty where one allele passes). |
 | `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when only one is called. |
@@ -2367,7 +2367,7 @@ The estimate rests on a few assumptions that are worth knowing:
 
 | Option | Default | What it is for |
 |---|---|---|
-| `--case-column` | case | Column with the donor. |
+| `--donor-column` | donor | Column with the donor. |
 | `--allele-column` | allele_name | Column with the allele name. The gene of an allele is its name up to the `*`. |
 | `--gene-order` | from the names | File with the genes in their order along the chromosome, one per line. It may be a table whose first column, headed `gene`, holds the genes; a column `locus` then names the locus of each. |
 | `--min-chromosomes` | 4 | A haplotype is common (`common`) when at least this many chromosomes carry it, as the table writes the number. |
@@ -2415,7 +2415,7 @@ of a stretch are written, and those in the most likely pair of a donor.
 
 | Column | What it holds |
 |---|---|
-| `case` | The donor. |
+| `donor` | The donor. |
 | `stretch_id` | The stretch. |
 | `haplotype_a`, `haplotype_b` | The most likely two haplotypes of the donor, by their `haplotype_id`. The same number twice: the haplotype on both chromosomes. Of two pairs whose `probability` is written the same, the one whose haplotypes come first by their alleles ([where a stretch ends](#where-a-stretch-ends)). |
 | `probability` | How likely these two are, among all pairs the donor fits. |
@@ -2509,9 +2509,9 @@ another way.
 ### table select, table unique, table sort
 
 ```
-immunediscover table select novel.tsv.gz short.tsv -c case,allele_name,count
+immunediscover table select novel.tsv.gz short.tsv -c donor,allele_name,count
 immunediscover table unique novel.tsv.gz alleles.tsv -c allele_name
-immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case
+immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,donor
 ```
 
 | Option | What it is for |
@@ -2586,7 +2586,7 @@ however large the table is.
 
 ```
 # Donor_12 becomes D12
-immunediscover table transform exact.tsv.gz renamed.tsv -c case -p "^Donor_" -r D
+immunediscover table transform exact.tsv.gz renamed.tsv -c donor -p "^Donor_" -r D
 ```
 
 Every place of a cell where the pattern is found is rewritten, from
@@ -2609,7 +2609,7 @@ both. The rows of the first table stay in their order; the rows that only
 the second table has follow them.
 
 ```
-immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case
+immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k donor
 ```
 
 | Option | What it is for |
@@ -2670,7 +2670,7 @@ collected too.
 
 ```
 # the sequences that are not in the database, found in at least two donors
-immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-cases 2
+immunediscover table to-fasta novel.tsv.gz novel.fasta --not-in IGHV.fasta --min-donors 2
 ```
 
 Writes a FASTA file that can be used as a database: every sequence
@@ -2692,7 +2692,7 @@ sequence, so the order of the rows decides nothing:
   a letter other than A, C, G and T in it, is not written; the command
   says how many. Small letters are read as capitals. A row with a
   sequence and no name stops the command, with its line.
-- **Donors are counted per sequence.** `--min-cases 2` writes the
+- **Donors are counted per sequence.** `--min-donors 2` writes the
   sequences found in two or more donors: the donors of all rows of the
   sequence, whatever its name in a row and however many wells a donor
   has.
@@ -2717,8 +2717,8 @@ one line; a name that ends in `.gz` gives a compressed file.
 | `--name-pattern` | none | Use only the rows whose name matches this pattern (regular expression). |
 | `--strip-pattern` | none | Remove what matches this pattern from the names. |
 | `--description-pattern` | none | Use only the rows whose description holds this pattern. With brackets in the pattern, the part the first pair encloses is written after the name; without, the whole description. Needs `--description-column`. |
-| `--min-cases` | 1 | Write only sequences found in at least this many donors. |
-| `--case-column` | case | Column with the donor, read only with `--min-cases`. It is read as text: the donors `7` and `07` are two donors. |
+| `--min-donors` | 1 | Write only sequences found in at least this many donors. |
+| `--donor-column` | donor | Column with the donor, read only with `--min-donors`. It is read as text: the donors `7` and `07` are two donors. |
 | `--no-sort` | off | Keep the order in which the sequences first stand in the table, instead of sorting by name. |
 
 ### table exclude
@@ -2747,7 +2747,7 @@ wrong assignment or a gene of another locus. Give the table of one step,
 and give the output to the next step in its place.
 
 - **`--donors`** takes every row with one of the names in the column
-  `case`.
+  `donor`.
 - **`--alleles`** takes every row with one of the names in the column
   `allele_name`, in whatever donor.
 - **`--fasta`** takes every row whose sequence is in the FASTA file: the
@@ -2908,7 +2908,7 @@ one the program was built with and has its version. The analyses run in
 the browser; nothing is computed by the command, and no log is kept.
 
 ```
-immunediscover serve --workdir analyses
+immunediscover serve --work-dir analyses
 ```
 
 keeps the analyses in the folder `analyses` of the computer that serves
@@ -2920,7 +2920,7 @@ finds them and from where their files can be copied
 |---|---|---|
 | `--port` | 8765 | The port the page is served on. A browser keeps the analyses of every port apart, so the same port shows the same kept analyses. When the port is taken the command stops and says so. |
 | `--host` | 127.0.0.1 | The name or address of this computer that the page is served on. With the default only this computer can open the page. [From another computer](web-app.md#from-another-computer) the page works on one thread and keeps no analyses; a tunnel avoids both. |
-| `--workdir` | none | Keep the analyses in this folder of the computer that serves the page, instead of in the storage of each browser. The folder is made when it is not there. A file may be 500 MB at most; larger ones are not sent to the folder. Everyone who can open the page can open, change and delete the analyses in it. |
+| `--work-dir` | none | Keep the analyses in this folder of the computer that serves the page, instead of in the storage of each browser. The folder is made when it is not there. A file may be 500 MB at most; larger ones are not sent to the folder. Everyone who can open the page can open, change and delete the analyses in it. |
 
 ---
 

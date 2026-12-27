@@ -67,7 +67,7 @@ pub struct Params {
     pub port: u16,
     /// A folder of this computer that the page keeps its analyses in,
     /// instead of the storage of each browser.
-    pub workdir: Option<PathBuf>,
+    pub work_dir: Option<PathBuf>,
 }
 
 /// What is served: the page, and the folder for its analyses when there
@@ -89,7 +89,7 @@ pub fn run(params: &Params, version: &str) -> Result<()> {
              with: scripts/web-app.sh build, then cargo build --release --features serve",
         )
     })?;
-    let folder = params.workdir.as_deref().map(Folder::open).transpose()?;
+    let folder = params.work_dir.as_deref().map(Folder::open).transpose()?;
     // The page learns from notes in it which version it is, and where its
     // analyses are kept.
     let of_page = version_of(files, crate::io::record::BUILD);

@@ -138,7 +138,7 @@ mod tests {
     fn one(donor: usize, gene: usize, allele: usize, count: i64) -> Seen {
         Seen {
             well: String::new(),
-            case: format!("D{donor:02}"),
+            donor: format!("D{donor:02}"),
             gene: format!("G{gene:02}"),
             allele: format!("G{gene:02}*{allele:02}"),
             count,
@@ -278,7 +278,7 @@ mod tests {
         let into: Vec<usize> = (2..19).collect();
         spill(&mut seen, 1, 0..20, 3, &into);
         // The last of them has no reads of eleven of the genes.
-        seen.retain(|row| row.case != "D18" || !("G09".."G20").contains(&row.gene.as_str()));
+        seen.retain(|row| row.donor != "D18" || !("G09".."G20").contains(&row.gene.as_str()));
         let marked = named_for(&seen);
         assert_eq!(marked.len(), 17);
         assert_eq!(marked[16], named("D18", &[("D01", 9)]));
@@ -389,8 +389,8 @@ mod tests {
         let evidence = Spill::of(&seen).evidence(&HashSet::new()).unwrap();
         let ratios = evidence.written("other_log10_ratio").unwrap();
         let of = |other: &str| -> f64 {
-            let others = evidence.written("other_case").unwrap();
-            let row = others.iter().position(|case| case == other).unwrap();
+            let others = evidence.written("other_donor").unwrap();
+            let row = others.iter().position(|donor| donor == other).unwrap();
             ratios[row].parse().unwrap()
         };
         assert!(of("D03") > of("D02") + 1.0);
@@ -431,13 +431,13 @@ mod tests {
     /// the same alleles.
     fn plate_with_a_second_well() -> Vec<Seen> {
         let number = |row: Seen| Seen {
-            well: row.case[1..].to_string(),
+            well: row.donor[1..].to_string(),
             ..row
         };
         let mut seen: Vec<Seen> = plate(40).into_iter().map(number).collect();
         let second: Vec<Seen> = seen
             .iter()
-            .filter(|row| row.case == "D20")
+            .filter(|row| row.donor == "D20")
             .map(|row| Seen {
                 well: "b".to_string(),
                 ..row.clone()

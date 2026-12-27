@@ -1,5 +1,5 @@
 //! A folder of the serving computer that the page keeps its analyses in
-//! (`immunediscover serve --workdir`).
+//! (`immunediscover serve --work-dir`).
 //!
 //! The page lists, reads, writes and removes files below the folder
 //! through addresses that begin with [`ADDRESS`]. Unlike the page, this
@@ -150,7 +150,7 @@ impl Folder {
     pub fn open(path: &Path) -> Result<Folder> {
         let cannot = |error: io::Error| {
             Error::invalid(format!(
-                "{} (--workdir): the folder for the analyses cannot be used: {}",
+                "{} (--work-dir): the folder for the analyses cannot be used: {}",
                 path.display(),
                 crate::error::describe_io(&error)
             ))
@@ -162,7 +162,7 @@ impl Folder {
             Ok(lock) => lock,
             Err(Refused::Held(owner)) => {
                 return Err(Error::invalid(format!(
-                    "{} (--workdir): another immunediscover serve{} keeps its analyses in this folder, and holds its lock {}. Stop that server first, or give this one another --workdir; if no such server is running, remove {}",
+                    "{} (--work-dir): another immunediscover serve{} keeps its analyses in this folder, and holds its lock {}. Stop that server first, or give this one another --work-dir; if no such server is running, remove {}",
                     path.display(),
                     process_named(owner),
                     locked.display(),
@@ -171,7 +171,7 @@ impl Folder {
             }
             Err(Refused::NoLock) => {
                 return Err(Error::invalid(format!(
-                    "{} (--workdir): the server keeps its lock under {}, and what lies there is no lock of immunediscover. Move it away, or give the server another --workdir",
+                    "{} (--work-dir): the server keeps its lock under {}, and what lies there is no lock of immunediscover. Move it away, or give the server another --work-dir",
                     path.display(),
                     locked.display()
                 )))
@@ -976,7 +976,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("--workdir") && error.contains("file"),
+            error.contains("--work-dir") && error.contains("file"),
             "{error}"
         );
     }
@@ -993,7 +993,7 @@ mod tests {
         let refused = Folder::open(scratch.path()).unwrap_err().to_string();
         assert!(
             refused.contains(&format!(
-                "(--workdir): another immunediscover serve (process {}) keeps its analyses in this folder",
+                "(--work-dir): another immunediscover serve (process {}) keeps its analyses in this folder",
                 std::process::id()
             )),
             "{refused}"

@@ -4,8 +4,10 @@
 The page explains a column of a table when the pointer is on its
 heading. The words are those of the documentation: this script takes
 them from the tables of docs/columns.md (a row with the name of a column,
-or of several, and what it holds) and writes web/js/columns.js. Run it
-after changing docs/columns.md; CI checks that the file is up to date.
+or of several, and what it holds) and writes web/js/columns.js, with the
+names that columns and options had in earlier versions (the section
+"Names of earlier versions"). Run it after changing docs/columns.md; CI
+checks that the file is up to date.
 
     python3 scripts/web-columns.py
 """
@@ -26,9 +28,30 @@ def plain(text):
     return text.replace("**", "").strip()
 
 
+# The section that lists the names of earlier versions: its rows are
+# renames, not meanings.
+EARLIER = "## Names of earlier versions"
+
+
+def renamed(lines):
+    """The rows `| `old` | `new` |` of the section of earlier names, as
+    two lists: columns, and options (`--...`). With the version that
+    renamed them, from the first sentence of the second table's text."""
+    columns, options = [], []
+    for line in lines:
+        found = re.fullmatch(r"\| `([a-z-][a-z0-9_-]*)` \| `([a-z-][a-z0-9_-]*)` \|", line.strip())
+        if found:
+            (options if found.group(1).startswith("--") else columns).append(found.groups())
+    since = re.search(r"Since (\d+\.\d+\.\d+) it is", "\n".join(lines).replace("\n", " "))
+    return columns, options, since.group(1)
+
+
 def main():
     meaning = {}
-    for line in SOURCE.read_text().splitlines():
+    text = SOURCE.read_text().splitlines()
+    cut = text.index(EARLIER)
+    columns, options, since = renamed(text[cut:])
+    for line in text[:cut]:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
         # A row of two cells whose first holds only names of columns.
         if not line.startswith("|") or len(cells) != 2:
@@ -46,6 +69,19 @@ def main():
         "export const COLUMN_MEANING = {",
         *[f"  {name}: {json.dumps(text, ensure_ascii=False)}," for name, text in meaning.items()],
         "};",
+        "",
+        "// The columns and options that were renamed in RENAMED_IN, by their name",
+        "// before and after (the section \"Names of earlier versions\"). The program",
+        "// has the same lists (src/renamed.rs); a test holds them together.",
+        f"export const RENAMED_IN = {json.dumps(since)};",
+        "",
+        "export const RENAMED_COLUMNS = [",
+        *[f"  [{json.dumps(old)}, {json.dumps(new)}]," for old, new in columns],
+        "];",
+        "",
+        "export const RENAMED_OPTIONS = [",
+        *[f"  [{json.dumps(old)}, {json.dumps(new)}]," for old, new in options],
+        "];",
         "",
     ]
     OUT.write_text("\n".join(lines))

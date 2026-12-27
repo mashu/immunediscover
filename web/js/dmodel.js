@@ -132,7 +132,7 @@ export const signalPositions = (model) => [...model.signals.values()].reduce((su
  * every donor, `[{ label, value }]`. New sequences come first, and those in most donors before others.
  */
 export function foundOf(table) {
-  const wanted = ['well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'db_differences', 'named_after_differences', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
+  const wanted = ['well', 'donor', 'allele_name', 'nearest_allele', 'db_distance', 'db_differences', 'named_after_differences', 'sequence', 'count', 'signal_log_odds', 'placement_doubt', ...SIGNAL_PARTS.map((part) => part.id)];
   const found = new Map();
   for (const row of onePerDonor(records(table, wanted).filter((row) => row.allele_name))) {
     let entry = found.get(row.allele_name);
@@ -140,9 +140,9 @@ export function foundOf(table) {
       entry = { name: row.allele_name, isNew: isNew(row), nearest: row.nearest_allele, distance: numberOf(row.db_distance), differences: row.db_differences, namedAfterDifferences: row.named_after_differences, sequence: row.sequence, carriers: new Set(), counts: [], perDonor: [], signals: [], doubts: [], versions: new Map() };
       found.set(row.allele_name, entry);
     }
-    entry.carriers.add(row.case);
+    entry.carriers.add(row.donor);
     entry.counts.push(numberOf(row.count) ?? 0);
-    entry.perDonor.push({ label: row.case, value: numberOf(row.count) ?? 0 });
+    entry.perDonor.push({ label: row.donor, value: numberOf(row.count) ?? 0 });
     if (numberOf(row.signal_log_odds) !== null) entry.signals.push(numberOf(row.signal_log_odds));
     if (numberOf(row.placement_doubt) !== null) entry.doubts.push(numberOf(row.placement_doubt));
     const flanks = SIGNAL_PARTS.map((part) => row[part.id] ?? '').join('\t');

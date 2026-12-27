@@ -17,16 +17,16 @@ pub(super) const LOW_SHARE: f64 = 0.1;
 /// donors have it. `gene_count` is that of every row
 /// ([`super::plate::Plate`]).
 pub(super) fn reads_per_gene(rows: &[CountRow], gene_count: &[i64]) -> Bars {
-    let donors: HashSet<&str> = rows.iter().map(|row| row.case.as_str()).collect();
+    let donors: HashSet<&str> = rows.iter().map(|row| row.donor.as_str()).collect();
     // `gene_count` is repeated on every row of a well and gene.
     let mut seen: HashSet<(&str, &str, &str)> = HashSet::new();
     let mut per_gene: BTreeMap<&str, (usize, HashSet<&str>)> = BTreeMap::new();
     for (row, reads) in rows.iter().zip(gene_count) {
         let entry = per_gene.entry(&row.gene).or_default();
-        if seen.insert((&row.well, &row.case, &row.gene)) {
+        if seen.insert((&row.well, &row.donor, &row.gene)) {
             entry.0 += (*reads).max(0) as usize;
         }
-        entry.1.insert(&row.case);
+        entry.1.insert(&row.donor);
     }
     let reads: usize = per_gene.values().map(|(reads, _)| reads).sum();
     let mut per_gene: Vec<(&str, (usize, HashSet<&str>))> = per_gene.into_iter().collect();

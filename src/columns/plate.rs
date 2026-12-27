@@ -29,15 +29,15 @@ use crate::stats::median;
 /// Names of the columns added, in table order.
 pub const COLUMNS: [&str; 11] = [
     "gene_count",
-    "case_count",
-    "cross_case_median_count",
-    "cross_case_median_gene_count",
-    "cross_case_median_allele_count",
-    "allele_share_of_case",
-    "gene_share_of_case",
-    "case_to_cross_case_median_ratio",
-    "allele_to_cross_case_median_ratio",
-    "gene_to_cross_case_median_ratio",
+    "donor_count",
+    "cross_donor_median_count",
+    "cross_donor_median_gene_count",
+    "cross_donor_median_allele_count",
+    "allele_share_of_donor",
+    "gene_share_of_donor",
+    "donor_to_cross_donor_median_ratio",
+    "allele_to_cross_donor_median_ratio",
+    "gene_to_cross_donor_median_ratio",
     "allele_share_of_gene",
 ];
 
@@ -121,7 +121,7 @@ pub fn locus_rows(counts: &Frame, name: &str, locus: Option<&str>) -> Result<Vec
 /// and the shares and ratios that follow from them. The table needs
 /// `count` and the columns named in `columns`.
 ///
-/// With a `locus`, the reads of a donor (`case_count`) are those of the
+/// With a `locus`, the reads of a donor (`donor_count`) are those of the
 /// rows whose name starts with it: the others (control genes) are not
 /// counted among them. Every other column is computed for a control gene
 /// as for any gene, from its own rows; its two shares of the donor's
@@ -132,7 +132,7 @@ pub fn add_plate_context(
     columns: &VariantColumns<'_>,
     locus: Option<&str>,
 ) -> Result<()> {
-    let (well, case, gene, name) = (columns.well, columns.case, columns.gene, columns.name);
+    let (well, donor, gene, name) = (columns.well, columns.donor, columns.gene, columns.name);
     // `count` repeats on every flank variant of an allele: totals and
     // medians take each allele once.
     let once = first_variant_rows(counts, columns)?;
@@ -143,8 +143,8 @@ pub fn add_plate_context(
         .collect();
     let count = ints(counts, "count")?;
 
-    let gene_count = sum_over(counts, &[well, case, gene], &once, &count)?;
-    let case_count = sum_over(counts, &[well, case], &in_locus, &count)?;
+    let gene_count = sum_over(counts, &[well, donor, gene], &once, &count)?;
+    let donor_count = sum_over(counts, &[well, donor], &in_locus, &count)?;
 
     // What is usual for a gene is taken over the donors that have it,
     // each of them once: a donor with two alleles of a gene has one
@@ -159,59 +159,59 @@ pub fn add_plate_context(
         }
         Ok(first)
     };
-    let once_a_gene = once_in(&[well, case, gene], &once)?;
-    let once_a_donor = once_in(&[well, case], &in_locus)?;
-    let (reads_of_gene, reads_of_case) = (gene_count, case_count);
+    let once_a_gene = once_in(&[well, donor, gene], &once)?;
+    let once_a_donor = once_in(&[well, donor], &in_locus)?;
+    let (reads_of_gene, reads_of_donor) = (gene_count, donor_count);
     let (count, gene_count) = (numbers(&count), numbers(&reads_of_gene));
-    let case_count = numbers(&reads_of_case);
-    let allele_share = shares(&count, &case_count);
-    let gene_share = shares(&gene_count, &case_count);
+    let donor_count = numbers(&reads_of_donor);
+    let allele_share = shares(&count, &donor_count);
+    let gene_share = shares(&gene_count, &donor_count);
     // Who has a sample, an allele, a gene: the others say nothing about
     // what is usual for it.
     let least_reads = OF_A_PLATE.least_held(
         (0..counts.nrows())
             .filter(|&row| once_a_donor[row])
-            .filter_map(|row| case_count[row]),
+            .filter_map(|row| donor_count[row]),
     );
     let sampled = |counted: &[bool]| -> Vec<bool> {
         counted
             .iter()
-            .zip(&reads_of_case)
+            .zip(&reads_of_donor)
             .map(|(counted, reads)| *counted && *reads as f64 >= least_reads)
             .collect()
     };
     let with_allele = holding(counts, &[name], &sampled(&once), &allele_share)?;
     let with_gene = holding(counts, &[gene], &sampled(&once_a_gene), &gene_share)?;
-    let usual_case_count = usual(0..counts.nrows(), &sampled(&once_a_donor), &case_count);
+    let usual_donor_count = usual(0..counts.nrows(), &sampled(&once_a_donor), &donor_count);
 
     let columns: Vec<(&str, Numbers)> = vec![
         (
-            "cross_case_median_count",
+            "cross_donor_median_count",
             median_over(counts, &[gene], &with_allele, &count)?,
         ),
         (
-            "cross_case_median_gene_count",
+            "cross_donor_median_gene_count",
             median_over(counts, &[gene], &with_gene, &gene_count)?,
         ),
         (
-            "cross_case_median_allele_count",
+            "cross_donor_median_allele_count",
             median_over(counts, &[name], &with_allele, &count)?,
         ),
-        ("allele_share_of_case", allele_share.clone()),
-        ("gene_share_of_case", gene_share.clone()),
+        ("allele_share_of_donor", allele_share.clone()),
+        ("gene_share_of_donor", gene_share.clone()),
         (
-            "case_to_cross_case_median_ratio",
-            shares(&case_count, &vec![usual_case_count; counts.nrows()]),
+            "donor_to_cross_donor_median_ratio",
+            shares(&donor_count, &vec![usual_donor_count; counts.nrows()]),
         ),
         (
-            "allele_to_cross_case_median_ratio",
+            "allele_to_cross_donor_median_ratio",
             shares(
                 &allele_share,
                 &median_over(counts, &[name], &with_allele, &allele_share)?,
             ),
         ),
         (
-            "gene_to_cross_case_median_ratio",
+            "gene_to_cross_donor_median_ratio",
             shares(
                 &gene_share,
                 &median_over(counts, &[gene], &with_gene, &gene_share)?,
@@ -220,7 +220,7 @@ pub fn add_plate_context(
         ("allele_share_of_gene", shares(&count, &gene_count)),
     ];
     counts.push_column("gene_count", Column::from_ints(reads_of_gene))?;
-    counts.push_column("case_count", Column::from_ints(reads_of_case))?;
+    counts.push_column("donor_count", Column::from_ints(reads_of_donor))?;
     for (column, values) in columns {
         counts.push_column(column, Column::Float(values))?;
     }
@@ -233,7 +233,7 @@ mod tests {
 
     const NAMED: VariantColumns<'static> = VariantColumns {
         well: "well",
-        case: "case",
+        donor: "donor",
         gene: "gene",
         name: "name",
         sequence: "sequence",
@@ -249,7 +249,7 @@ mod tests {
         Frame::from_columns([
             ("well", Column::from_ints([1, 1, 1, 1, 1, 2, 2, 3])),
             (
-                "case",
+                "donor",
                 Column::from_strings(["D1", "D1", "D1", "D1", "D1", "D2", "D2", "D3"]),
             ),
             ("name", Column::from_strings(names)),
@@ -279,7 +279,7 @@ mod tests {
             [40, 40, 40, 20, 50, 8, 40, 60].map(Some)
         );
         assert_eq!(
-            frame.ints("case_count").unwrap(),
+            frame.ints("donor_count").unwrap(),
             [110, 110, 110, 110, 110, 48, 48, 60].map(Some)
         );
         assert_eq!(
@@ -289,25 +289,25 @@ mod tests {
         // The median over the donors takes an allele once per donor,
         // whatever its number of versions: 30 and 8 for A*01.
         assert_eq!(
-            floats(&frame, "cross_case_median_allele_count")[0],
+            floats(&frame, "cross_donor_median_allele_count")[0],
             Some(19.0)
         );
         // And a gene once per donor, whatever its number of alleles
         // there: 40 in D1 (two alleles) and 8 in D2.
         assert_eq!(
-            floats(&frame, "cross_case_median_gene_count")[..3],
+            floats(&frame, "cross_donor_median_gene_count")[..3],
             [Some(24.0); 3]
         );
         // Held against the other donors are the shares: the gene has 40
         // of the 110 reads of D1 and 8 of the 48 of D2.
         let (d1, d2) = (40.0 / 110.0, 8.0 / 48.0);
-        let ratios = floats(&frame, "gene_to_cross_case_median_ratio");
+        let ratios = floats(&frame, "gene_to_cross_donor_median_ratio");
         assert_eq!(ratios[0], Some(d1 / ((d1 + d2) / 2.0)));
         assert_eq!(ratios[5], Some(d2 / ((d1 + d2) / 2.0)));
-        assert_eq!(floats(&frame, "gene_share_of_case")[7], Some(1.0));
+        assert_eq!(floats(&frame, "gene_share_of_donor")[7], Some(1.0));
         // The donors have 110, 48 and 60 reads: 60 is usual.
         assert_eq!(
-            floats(&frame, "case_to_cross_case_median_ratio")[4..],
+            floats(&frame, "donor_to_cross_donor_median_ratio")[4..],
             [Some(110.0 / 60.0), Some(0.8), Some(0.8), Some(1.0)]
         );
     }
@@ -328,7 +328,7 @@ mod tests {
         };
         let mut frame = Frame::from_columns([
             ("well", of(|row| row.0.clone())),
-            ("case", of(|row| row.0.clone())),
+            ("donor", of(|row| row.0.clone())),
             ("gene", of(|row| row.1[..1].to_string())),
             ("name", of(|row| row.1.to_string())),
             ("sequence", of(|row| row.1.to_string())),
@@ -337,15 +337,15 @@ mod tests {
         .unwrap();
         add_plate_context(&mut frame, &NAMED, None).unwrap();
         for column in [
-            "allele_to_cross_case_median_ratio",
-            "gene_to_cross_case_median_ratio",
+            "allele_to_cross_donor_median_ratio",
+            "gene_to_cross_donor_median_ratio",
         ] {
             for ratio in floats(&frame, column) {
                 assert!((ratio.unwrap() - 1.0).abs() < 1e-12, "{column}: {ratio:?}");
             }
         }
         assert_eq!(
-            floats(&frame, "case_to_cross_case_median_ratio")[9..],
+            floats(&frame, "donor_to_cross_donor_median_ratio")[9..],
             [Some(10.0 / 95.0); 3]
         );
     }
@@ -364,7 +364,7 @@ mod tests {
         };
         let mut frame = Frame::from_columns([
             ("well", of(|row| row.0.clone())),
-            ("case", of(|row| row.0.clone())),
+            ("donor", of(|row| row.0.clone())),
             ("gene", of(|row| row.1[..1].to_string())),
             ("name", of(|row| row.1.to_string())),
             ("sequence", of(|row| row.1.to_string())),
@@ -379,8 +379,8 @@ mod tests {
     fn strays_of_a_gene_that_most_donors_lack_are_not_what_is_usual_for_it() {
         let frame = mostly_strays(|donor| if donor < 5 { 1000 } else { 10 }, |_| 1000);
         for column in [
-            "allele_to_cross_case_median_ratio",
-            "gene_to_cross_case_median_ratio",
+            "allele_to_cross_donor_median_ratio",
+            "gene_to_cross_donor_median_ratio",
         ] {
             let ratios = floats(&frame, column);
             assert_eq!(ratios[0], Some(1.0), "{column}");
@@ -388,8 +388,8 @@ mod tests {
             assert!(ratios[3 * 7].unwrap() < 0.02, "{column}: {:?}", ratios[21]);
         }
         for column in [
-            "cross_case_median_gene_count",
-            "cross_case_median_allele_count",
+            "cross_donor_median_gene_count",
+            "cross_donor_median_allele_count",
         ] {
             assert_eq!(floats(&frame, column)[0], Some(1000.0), "{column}");
         }
@@ -399,7 +399,7 @@ mod tests {
     fn wells_without_a_sample_are_not_what_is_usual_however_many_they_are() {
         let reads = |donor: usize| if donor < 12 { 1000 } else { 30 };
         let frame = mostly_strays(reads, reads);
-        let ratios = floats(&frame, "case_to_cross_case_median_ratio");
+        let ratios = floats(&frame, "donor_to_cross_donor_median_ratio");
         assert_eq!(ratios[0], Some(1.0));
         // Before: 1, and all that stands in the empty wells was reported.
         assert_eq!(ratios[3 * 20], Some(0.03));
@@ -411,7 +411,7 @@ mod tests {
         add_plate_context(&mut frame, &NAMED, Some("A")).unwrap();
         // Only the alleles of the locus are the donor's reads: 30 + 10.
         assert_eq!(
-            frame.ints("case_count").unwrap(),
+            frame.ints("donor_count").unwrap(),
             [40, 40, 40, 40, 40, 8, 8, 0].map(Some)
         );
         // The control gene has its own reads and its own medians.
@@ -420,17 +420,17 @@ mod tests {
             [40, 40, 40, 20, 50, 8, 40, 60].map(Some)
         );
         assert_eq!(
-            floats(&frame, "cross_case_median_allele_count")[4],
+            floats(&frame, "cross_donor_median_allele_count")[4],
             Some(50.0)
         );
         // Its reads beside those of the locus: more than all of them, and
         // five times as many in D2. The third donor has no reads of the
         // locus to hold them against.
-        assert_eq!(floats(&frame, "gene_share_of_case")[4], Some(1.25));
-        assert_eq!(floats(&frame, "gene_share_of_case")[6], Some(5.0));
+        assert_eq!(floats(&frame, "gene_share_of_donor")[4], Some(1.25));
+        assert_eq!(floats(&frame, "gene_share_of_donor")[6], Some(5.0));
         for column in [
-            "allele_to_cross_case_median_ratio",
-            "gene_to_cross_case_median_ratio",
+            "allele_to_cross_donor_median_ratio",
+            "gene_to_cross_donor_median_ratio",
         ] {
             let ratios = floats(&frame, column);
             assert_eq!(ratios[4], Some(1.25 / 3.125), "{column}");
@@ -439,7 +439,7 @@ mod tests {
         // What is usual for a donor is taken over those with reads of the
         // locus: 40 and 8.
         assert_eq!(
-            floats(&frame, "case_to_cross_case_median_ratio")[4..],
+            floats(&frame, "donor_to_cross_donor_median_ratio")[4..],
             [
                 Some(40.0 / 24.0),
                 Some(8.0 / 24.0),
@@ -449,8 +449,8 @@ mod tests {
         );
         // A donor with reads of control genes only has no reads to take
         // a share of: the cell is empty.
-        assert_eq!(floats(&frame, "gene_share_of_case")[7], None);
-        assert_eq!(floats(&frame, "allele_share_of_case")[7], None);
+        assert_eq!(floats(&frame, "gene_share_of_donor")[7], None);
+        assert_eq!(floats(&frame, "allele_share_of_donor")[7], None);
         assert_eq!(floats(&frame, "allele_share_of_gene")[7], Some(1.0));
     }
 

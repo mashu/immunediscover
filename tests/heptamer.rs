@@ -41,7 +41,7 @@ fn a_database_allele_is_not_reported_a_second_time_as_a_new_sequence() {
 
     let (found, _) = heptamer(dir.path(), &[]);
     let names = [
-        "case",
+        "donor",
         "allele_name",
         "nearest_allele",
         "db_distance",
@@ -100,7 +100,7 @@ fn an_allele_is_never_reported_cut_short_for_want_of_a_heptamer() {
     write_reads(&dir.path().join("reads.tsv"), &reads);
 
     let names = [
-        "case",
+        "donor",
         "allele_name",
         "db_distance",
         "count",

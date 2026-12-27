@@ -23,7 +23,7 @@ pub enum TableCommand {
         next_line_help = true,
         after_help = "\
 Example:
-  immunediscover table select novel.tsv.gz short.tsv -c case,allele_name,count"
+  immunediscover table select novel.tsv.gz short.tsv -c donor,allele_name,count"
     )]
     Select(ColumnsArgs),
     /// Keep the rows in which a column holds a pattern, or a number on
@@ -59,7 +59,7 @@ Examples:
         next_line_help = true,
         after_help = "\
 Example:
-  immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,case"
+  immunediscover table sort novel.tsv.gz sorted.tsv -c allele_name,donor"
     )]
     Sort(SortArgs),
     /// Write every distinct combination of the given columns once
@@ -100,7 +100,7 @@ Example:
         after_help = "\
 Example:
   Shorter donor names (Donor_12 becomes D12):
-    immunediscover table transform exact.tsv.gz renamed.tsv -c case -p '^Donor_' -r D"
+    immunediscover table transform exact.tsv.gz renamed.tsv -c donor -p '^Donor_' -r D"
     )]
     Transform(TransformArgs),
     /// Join two tables on key columns, keeping the rows of the left one
@@ -108,7 +108,7 @@ Example:
         next_line_help = true,
         after_help = "\
 Example:
-  immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k case"
+  immunediscover table left-join novel.tsv.gz donors.tsv joined.tsv -k donor"
     )]
     LeftJoin(JoinArgs),
     /// Join two tables on key columns, keeping the rows of both
@@ -116,7 +116,7 @@ Example:
         next_line_help = true,
         after_help = "\
 Example:
-  immunediscover table outer-join plate1.tsv.gz plate2.tsv.gz both.tsv -k case,allele_name"
+  immunediscover table outer-join plate1.tsv.gz plate2.tsv.gz both.tsv -k donor,allele_name"
     )]
     OuterJoin(JoinArgs),
     /// Put many tables with the same columns one under the other
@@ -151,7 +151,7 @@ Example:
 Example:
   The sequences that are not in the database, found in at least two donors:
     immunediscover table to-fasta novel.tsv.gz novel.fasta \\
-        --not-in IGHV.fasta --min-cases 2"
+        --not-in IGHV.fasta --min-donors 2"
     )]
     ToFasta(Box<ToFastaArgs>),
     /// Take the rows of some donors, alleles or sequences out of a table
@@ -579,17 +579,17 @@ pub struct ToFastaArgs {
     /// Write only sequences found in at least this many donors. The
     /// donors of a sequence are counted over all its rows, whatever the
     /// well and whatever the name in the row
-    #[arg(verbatim_doc_comment, long = "min-cases", value_name = "DONORS", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
-    min_cases: usize,
-    /// Column with the donor, for --min-cases. It is read as text: the
+    #[arg(verbatim_doc_comment, long = "min-donors", value_name = "DONORS", default_value_t = 1, value_parser = positive_count, allow_negative_numbers = true)]
+    min_donors: usize,
+    /// Column with the donor, for --min-donors. It is read as text: the
     /// donors 7 and 07 are two donors
     #[arg(
         verbatim_doc_comment,
-        long = "case-column",
+        long = "donor-column",
         value_name = "COLUMN",
-        default_value = "case"
+        default_value = "donor"
     )]
-    case_column: String,
+    donor_column: String,
 }
 
 impl ToFastaArgs {
@@ -604,8 +604,8 @@ impl ToFastaArgs {
             strip_pattern: self.strip_pattern,
             description_pattern: self.description_pattern,
             no_sort: self.no_sort,
-            min_cases: self.min_cases,
-            case_column: self.case_column,
+            min_donors: self.min_donors,
+            donor_column: self.donor_column,
             not_in: self.not_in,
         })
     }
@@ -632,7 +632,7 @@ pub struct ExcludeArgs {
     #[arg(verbatim_doc_comment, value_name = "OUTPUT")]
     output: PathBuf,
     /// Donors to exclude, one after the other: every row with one of
-    /// them in the column `case`
+    /// them in the column `donor`
     #[arg(
         verbatim_doc_comment,
         long = "donors",

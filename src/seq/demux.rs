@@ -14,7 +14,7 @@ use crate::logging::with_thousands;
 use crate::{info, warn};
 
 /// Columns every demultiplexed table must provide.
-pub const REQUIRED_COLUMNS: [&str; 4] = ["well", "case", "name", "genomic_sequence"];
+pub const REQUIRED_COLUMNS: [&str; 4] = ["well", "donor", "name", "genomic_sequence"];
 
 /// The demultiplexed reads as an input to check before work starts.
 pub fn reads_input(path: &Path) -> Input<'_> {
@@ -42,7 +42,7 @@ pub struct Reads {
     /// Well of every read, as text (`string(well)`).
     pub well: Vec<Arc<str>>,
     /// Donor of every read; always text, never a number.
-    pub case: Vec<Arc<str>>,
+    pub donor: Vec<Arc<str>>,
     /// The expected errors of every read (column `expected_errors`), if
     /// the table has them.
     pub expected_errors: Option<Vec<Option<f64>>>,
@@ -60,8 +60,8 @@ pub fn incomplete(path: &Path, row: usize, column: &str) -> Error {
              read a name of its own"
         }
         "genomic_sequence" => "no sequence in the column genomic_sequence. Remove the line",
-        "case" => {
-            "no donor in the column case. Every read belongs to a donor: fill in the cell or \
+        "donor" => {
+            "no donor in the column donor. Every read belongs to a donor: fill in the cell or \
              remove the line"
         }
         _ => {
@@ -77,10 +77,10 @@ pub fn incomplete(path: &Path, row: usize, column: &str) -> Error {
 }
 
 /// The first row of the cells of the needed columns (in the order well,
-/// case, name, bases) that lacks one of them, as an error; `first` is
+/// donor, name, bases) that lacks one of them, as an error; `first` is
 /// the row of the table the cells start at.
 pub fn check_complete(path: &Path, first: usize, cells: [&[Option<String>]; 4]) -> Result<()> {
-    let columns = ["well", "case", "name", "genomic_sequence"];
+    let columns = ["well", "donor", "name", "genomic_sequence"];
     let lacking = cells
         .iter()
         .zip(columns)
@@ -172,10 +172,10 @@ impl MetReads {
     /// What the row with this name, well, donor and bases is to the rows
     /// met before; it is met from now on. Bases are compared as the
     /// commands compare them, in upper case.
-    pub fn meet(&mut self, well: &str, case: &str, name: &str, bases: &str) -> Met {
+    pub fn meet(&mut self, well: &str, donor: &str, name: &str, bases: &str) -> Met {
         let mut rest = DefaultHasher::new();
         well.hash(&mut rest);
-        case.hash(&mut rest);
+        donor.hash(&mut rest);
         for byte in bases.bytes() {
             byte.to_ascii_uppercase().hash(&mut rest);
         }
@@ -198,7 +198,7 @@ impl MetReads {
         &mut self,
         path: &Path,
         first: usize,
-        [wells, cases, names, bases]: [&[Option<String>]; 4],
+        [wells, donors, names, bases]: [&[Option<String>]; 4],
     ) -> Result<Vec<bool>> {
         fn text(cells: &[Option<String>], row: usize) -> &str {
             cells
@@ -209,7 +209,7 @@ impl MetReads {
         (0..names.len())
             .map(|row| {
                 let name = text(names, row);
-                match self.meet(text(wells, row), text(cases, row), name, text(bases, row)) {
+                match self.meet(text(wells, row), text(donors, row), name, text(bases, row)) {
                     Met::New => Ok(false),
                     Met::Again => Ok(true),
                     Met::OtherRead => Err(two_reads_one_name(path, first + row, name)),
@@ -241,12 +241,12 @@ impl Reads {
     pub fn open(path: &Path, limit: Option<usize>) -> Result<Self> {
         let options = ReadOptions::tsv().limit(limit);
         let origin = path.display().to_string();
-        // Where the columns stand: well, case, name and sequence, and
+        // Where the columns stand: well, donor, name and sequence, and
         // the expected errors if the table has them.
         let mut columns: Option<([usize; 4], Option<usize>)> = None;
         let mut wells: Vec<Option<String>> = Vec::new();
         let mut errors: Vec<Option<String>> = Vec::new();
-        let mut case: Vec<Arc<str>> = Vec::new();
+        let mut donor: Vec<Arc<str>> = Vec::new();
         let mut known: HashMap<String, Arc<str>> = HashMap::new();
         let mut rows = 0usize;
         // The reads met so far, and the rows that bring one again.
@@ -263,7 +263,7 @@ impl Reads {
             Ok((
                 [
                     header.index_of("well")?,
-                    header.index_of("case")?,
+                    header.index_of("donor")?,
                     header.index_of("name")?,
                     header.index_of("genomic_sequence")?,
                 ],
@@ -271,7 +271,7 @@ impl Reads {
             ))
         };
         for_each_piece(path, &options, |names, mut cells| {
-            let ([well_at, case_at, name_at, sequence_at], errors_at) = match columns {
+            let ([well_at, donor_at, name_at, sequence_at], errors_at) = match columns {
                 Some(at) => at,
                 None => *columns.insert(check(names)?),
             };
@@ -280,7 +280,7 @@ impl Reads {
                 rows,
                 [
                     &cells[well_at],
-                    &cells[case_at],
+                    &cells[donor_at],
                     &cells[name_at],
                     &cells[sequence_at],
                 ],
@@ -290,7 +290,7 @@ impl Reads {
                 rows,
                 [
                     &cells[well_at],
-                    &cells[case_at],
+                    &cells[donor_at],
                     &cells[name_at],
                     &cells[sequence_at],
                 ],
@@ -309,8 +309,8 @@ impl Reads {
                 first_of_name(&mut cells[at]);
                 errors.append(&mut cells[at]);
             }
-            first_of_name(&mut cells[case_at]);
-            for value in Column::Str(std::mem::take(&mut cells[case_at])).iter() {
+            first_of_name(&mut cells[donor_at]);
+            for value in Column::Str(std::mem::take(&mut cells[donor_at])).iter() {
                 let text = value.text();
                 let shared = match known.get(&text) {
                     Some(shared) => shared.clone(),
@@ -320,7 +320,7 @@ impl Reads {
                         shared
                     }
                 };
-                case.push(shared);
+                donor.push(shared);
             }
             repeated.extend(again);
             Ok(())
@@ -362,7 +362,7 @@ impl Reads {
             path: path.to_path_buf(),
             limit,
             well,
-            case,
+            donor,
             expected_errors,
             repeated: (left_out > 0).then_some(repeated),
         })
@@ -371,11 +371,11 @@ impl Reads {
     /// Number of reads: the rows of the table without those that repeat
     /// an earlier row.
     pub fn len(&self) -> usize {
-        self.case.len()
+        self.donor.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.case.is_empty()
+        self.donor.is_empty()
     }
 
     /// Go through the bases of the reads in the order of the table, a
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn a_read_that_is_written_again_is_a_read_once() {
         let file = table(&[
-            "well\tcase\tname\tgenomic_sequence\texpected_errors",
+            "well\tdonor\tname\tgenomic_sequence\texpected_errors",
             "1\tD1\tr1\tacgt\t0.5",
             "1\tD1\tr2\tGGCC\t1",
             // The first read again, its bases in the other case.
@@ -503,7 +503,7 @@ mod tests {
         assert_eq!(reads.len(), 3);
         let text = |values: &[Arc<str>]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
         assert_eq!(text(&reads.well), ["1", "1", "2"]);
-        assert_eq!(text(&reads.case), ["D1", "D1", "D2"]);
+        assert_eq!(text(&reads.donor), ["D1", "D1", "D2"]);
         assert_eq!(
             reads.expected_errors.as_deref(),
             Some(&[Some(0.5), Some(1.0), Some(3.0)][..])
@@ -523,7 +523,7 @@ mod tests {
     /// a warning, and a donor lost its reads.)
     #[test]
     fn two_reads_under_one_name_are_refused() {
-        let header = "well\tcase\tname\tgenomic_sequence";
+        let header = "well\tdonor\tname\tgenomic_sequence";
         for second in [
             "2\tD2\tr1\tACGT",
             "1\tD2\tr1\tACGT",
@@ -558,7 +558,7 @@ mod tests {
     #[test]
     fn a_table_without_repeated_names_is_read_as_it_is() {
         let file = table(&[
-            "well\tcase\tname\tgenomic_sequence",
+            "well\tdonor\tname\tgenomic_sequence",
             "1\t7\tr1\tACGT",
             "1\t7\tr2\tACGT",
             "2\t8\tr3\tACGT",
@@ -568,23 +568,23 @@ mod tests {
         // Equal bases are two reads; the donor is text.
         assert_eq!(reads.len(), 4);
         assert!(reads.repeated.is_none());
-        assert_eq!(&*reads.case[0], "7");
+        assert_eq!(&*reads.donor[0], "7");
         assert_eq!(portions(&reads)[0].0, 0);
     }
 
     #[test]
     fn a_row_that_lacks_its_well_donor_name_or_bases_is_refused() {
-        let header = "well\tcase\tname\tgenomic_sequence";
+        let header = "well\tdonor\tname\tgenomic_sequence";
         for (row, said) in [
             ("\t7\tr2\tACGT", "line 3 has no well in the column well"),
-            ("1\t\tr2\tACGT", "line 3 has no donor in the column case"),
+            ("1\t\tr2\tACGT", "line 3 has no donor in the column donor"),
             ("1\t7\t\tACGT", "line 3 has no name in the column name"),
             (
                 "1\t7\tr2\t",
                 "line 3 has no sequence in the column genomic_sequence",
             ),
             // Blanks are no donor either.
-            ("1\t  \tr2\tACGT", "line 3 has no donor in the column case"),
+            ("1\t  \tr2\tACGT", "line 3 has no donor in the column donor"),
         ] {
             let file = table(&[header, "1\t7\tr1\tACGT", row, "1\t7\tr3\tACGT"]);
             let refused = Reads::open(file.path(), None).unwrap_err().to_string();

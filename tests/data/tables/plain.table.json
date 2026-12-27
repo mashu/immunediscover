@@ -2,7 +2,7 @@
   "about": "The first line names the columns; every line after it is a row; a cell is the text between two tabs.",
   "columns": [
     "well",
-    "case",
+    "donor",
     "allele_name",
     "count"
   ],

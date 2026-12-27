@@ -242,11 +242,11 @@ fn gather_from_file(
 /// Match every read to a sequence of the search database (with the
 /// built-in aligner or BLAST) and group the parts that matched.
 ///
-/// Returns one row per part and donor, with the columns `well`, `case`,
+/// Returns one row per part and donor, with the columns `well`, `donor`,
 /// `sseqid` (the sequence of the search database most of its reads were
 /// matched to, the first by name among equals), `qseq` (the part, written
 /// like the allele) and `full_count` (its reads), and how well its reads
-/// were read if the table says. Sorted by well, case and part.
+/// were read if the table says. Sorted by well, donor and part.
 pub fn match_and_group(
     input_tsv: &Path,
     plate: &Plate,

@@ -9,7 +9,7 @@ use std::path::Path;
 use common::*;
 
 /// The made-up table: two donors, three sequences, one of them in both.
-const ROWS: &str = "case\tallele_name\tsequence\tcount\n\
+const ROWS: &str = "donor\tallele_name\tsequence\tcount\n\
 D1\tIGHV1-2*01\tACGTAA\t5\n\
 D1\tIGHV1-3*01_S1234\tACGTCC\t2\n\
 D2\tIGHV1-2*01\tACGTAA\t7\n\
@@ -20,7 +20,7 @@ fn folder() -> tempfile::TempDir {
     std::fs::write(dir.path().join("t.tsv"), ROWS).unwrap();
     std::fs::write(
         dir.path().join("donors.tsv"),
-        "case\tplate\nD1\tP1\nD3\tP2\n",
+        "donor\tplate\nD1\tP1\nD3\tP2\n",
     )
     .unwrap();
     std::fs::write(dir.path().join("a.fasta"), ">x1\nACGT\n>x2\nGGGG\n").unwrap();
@@ -35,10 +35,10 @@ fn columns_are_selected_and_rows_filtered_sorted_and_made_unique() {
 
     quiet(
         at,
-        &["table", "select", "t.tsv", "short.tsv", "-c", "case,count"],
+        &["table", "select", "t.tsv", "short.tsv", "-c", "donor,count"],
     );
     let short = table(at.join("short.tsv.gz"));
-    assert_eq!(short.names(), ["case", "count"]);
+    assert_eq!(short.names(), ["donor", "count"]);
     assert_eq!(column(&short, "count"), ["5", "2", "7", "1"]);
 
     // By a pattern for text, by a comparison for numbers.
@@ -145,7 +145,7 @@ fn a_filter_needs_a_pattern_or_a_comparison() {
             "t.tsv",
             "o.tsv",
             "-c",
-            "case",
+            "donor",
             "--operator",
             ">",
             "--threshold",
@@ -153,7 +153,7 @@ fn a_filter_needs_a_pattern_or_a_comparison() {
             "--no-log",
         ],
     );
-    assert!(output.contains("case"), "{output}");
+    assert!(output.contains("donor"), "{output}");
 }
 
 #[test]
@@ -183,11 +183,11 @@ fn the_rows_of_a_group_are_counted() {
     // The other columns are kept, with the value of the first row of a group.
     assert_eq!(
         groups.names(),
-        ["allele_name", "rows", "case", "sequence", "count"]
+        ["allele_name", "rows", "donor", "sequence", "count"]
     );
     assert_eq!(column(&groups, "rows"), ["2", "1", "1"]);
     assert_eq!(column(&groups, "count"), ["5", "2", "1"]);
-    assert_eq!(column(&groups, "case"), ["D1", "D1", "D2"]);
+    assert_eq!(column(&groups, "donor"), ["D1", "D1", "D2"]);
 
     quiet(
         at,
@@ -197,7 +197,7 @@ fn the_rows_of_a_group_are_counted() {
             "t.tsv",
             "donors.tsv",
             "-g",
-            "case",
+            "donor",
             "--keep-columns",
             "sequence",
             "--count-column",
@@ -205,7 +205,7 @@ fn the_rows_of_a_group_are_counted() {
         ],
     );
     let donors = table(at.join("donors.tsv.gz"));
-    assert_eq!(donors.names(), ["case", "sequences", "sequence"]);
+    assert_eq!(donors.names(), ["donor", "sequences", "sequence"]);
     assert_eq!(column(&donors, "sequences"), ["2", "2"]);
 }
 
@@ -273,15 +273,15 @@ fn two_tables_are_joined_on_their_keys() {
             "donors.tsv",
             "left.tsv",
             "-k",
-            "case",
+            "donor",
         ],
     );
     let left = table(at.join("left.tsv.gz"));
     assert_eq!(
         left.names(),
-        ["case", "allele_name", "sequence", "count", "plate"]
+        ["donor", "allele_name", "sequence", "count", "plate"]
     );
-    assert_eq!(column(&left, "case"), ["D1", "D1", "D2", "D2"]);
+    assert_eq!(column(&left, "donor"), ["D1", "D1", "D2", "D2"]);
     assert_eq!(column(&left, "plate"), ["P1", "P1", "", ""]);
 
     // The rows of both: the donor that only the right table knows comes last.
@@ -294,11 +294,11 @@ fn two_tables_are_joined_on_their_keys() {
             "donors.tsv",
             "both.tsv",
             "-k",
-            "case",
+            "donor",
         ],
     );
     let both = table(at.join("both.tsv.gz"));
-    assert_eq!(column(&both, "case"), ["D1", "D1", "D2", "D2", "D3"]);
+    assert_eq!(column(&both, "donor"), ["D1", "D1", "D2", "D2", "D3"]);
     assert_eq!(column(&both, "plate"), ["P1", "P1", "", "", "P2"]);
 
     // Keys of different names, and prefixes for the other columns, with an
@@ -313,7 +313,7 @@ fn two_tables_are_joined_on_their_keys() {
             "named.tsv",
             "named-join.tsv",
             "--left-keys",
-            "case",
+            "donor",
             "--right-keys",
             "donor",
             "--left-prefix",
@@ -325,10 +325,10 @@ fn two_tables_are_joined_on_their_keys() {
     let named = table(at.join("named-join.tsv.gz"));
     assert_eq!(
         named.names(),
-        ["case", "l_allele_name", "l_sequence", "l_count", "r_plate"]
+        ["donor", "l_allele_name", "l_sequence", "l_count", "r_plate"]
     );
     // The rows of the left table stay in their order.
-    assert_eq!(column(&named, "case"), ["D1", "D1", "D2", "D2"]);
+    assert_eq!(column(&named, "donor"), ["D1", "D1", "D2", "D2"]);
     assert_eq!(column(&named, "r_plate"), ["", "", "P9", "P9"]);
 
     // A key that a table lacks is named.
@@ -360,7 +360,7 @@ fn tables_with_the_same_columns_are_put_one_under_the_other() {
     assert_eq!(all.nrows(), 8);
     assert_eq!(
         &all.names()[..4],
-        ["case", "allele_name", "sequence", "count"]
+        ["donor", "allele_name", "sequence", "count"]
     );
 
     // No file: said, not an empty table.
@@ -370,7 +370,7 @@ fn tables_with_the_same_columns_are_put_one_under_the_other() {
     );
     assert!(output.contains("nothing/*.tsv"), "{output}");
     // Other columns in one of the files: refused.
-    std::fs::write(at.join("plates/p3.tsv"), "case\tother\nD1\tx\n").unwrap();
+    std::fs::write(at.join("plates/p3.tsv"), "donor\tother\nD1\tx\n").unwrap();
     common::failed(
         at,
         &["table", "collect", "plates/*.tsv", "o.tsv", "--no-log"],
@@ -399,7 +399,7 @@ fn sequences_of_a_table_are_written_as_fasta_and_taken_out_by_fasta() {
             "--name-pattern",
             "_S",
             "--description-column",
-            "case",
+            "donor",
         ],
     );
     assert_eq!(text(at, "new.fasta"), ">IGHV1-3*01_S1234 D1\nACGTCC\n");
@@ -644,7 +644,7 @@ fn shared_index_sheet() -> String {
         "AACCGGTT", "TTGGCCAA", "ACGTACGT", "TGCATGCA", "AAGGAAGG", "CCTTCCTT", "GGAAGGAA",
         "TTCCTTCC",
     ];
-    let mut sheet = String::from("forward_index\treverse_index\tcase\n");
+    let mut sheet = String::from("forward_index\treverse_index\tdonor\n");
     for (row, reverse) in reverse.iter().enumerate() {
         for (column, forward) in forward.iter().enumerate() {
             sheet += &format!("{forward}\t{reverse}\tD{}\n", row * 12 + column + 1);
@@ -662,7 +662,7 @@ fn with_the_index_sheet_the_wells_the_reads_could_have_come_from_are_named() {
     // 44 lies beside it, well 1 is none of these, and well 60 has a fifth
     // of its reads.
     let sequence = "ACGTACGTACGTACGTACGTACGTACGTACGT";
-    let mut rows = String::from("well\tcase\tallele_name\tsequence\tcount\n");
+    let mut rows = String::from("well\tdonor\tallele_name\tsequence\tcount\n");
     for (well, count) in [(31, 2000), (26, 12), (91, 9), (44, 7), (1, 5), (60, 400)] {
         rows += &format!("{well}\tD{well}\tA*01_S1\t{sequence}\t{count}\n");
     }
@@ -771,7 +771,7 @@ fn donors_and_alleles_are_excluded_and_their_rows_kept_in_a_second_table() {
     let at = dir.path();
     // Numbers written in ways the program would not write them: every
     // cell must come through as it is.
-    let rows = "well\tcase\tallele_name\tsequence\tcount\tratio\n\
+    let rows = "well\tdonor\tallele_name\tsequence\tcount\tratio\n\
                 1\tD1\tA*01\tACGT\t10\t0.50\n\
                 1\tD1\tB*01\tACGA\t5\t1.0\n\
                 2\tD2\tA*01\tACGT\t7\t\n\
@@ -906,8 +906,8 @@ fn donors_and_alleles_are_excluded_and_their_rows_kept_in_a_second_table() {
             "--no-log",
         ],
     );
-    assert!(refused.contains("case"), "{refused}");
-    std::fs::write(at.join("empty.tsv"), "case\tallele_name\n").unwrap();
+    assert!(refused.contains("donor"), "{refused}");
+    std::fs::write(at.join("empty.tsv"), "donor\tallele_name\n").unwrap();
     quiet(
         at,
         &[
@@ -921,8 +921,8 @@ fn donors_and_alleles_are_excluded_and_their_rows_kept_in_a_second_table() {
             "D1",
         ],
     );
-    assert_eq!(text("empty-kept.tsv.gz"), "case\tallele_name\n");
-    assert_eq!(text("empty-out.tsv.gz"), "case\tallele_name\n");
+    assert_eq!(text("empty-kept.tsv.gz"), "donor\tallele_name\n");
+    assert_eq!(text("empty-out.tsv.gz"), "donor\tallele_name\n");
 }
 
 #[test]
@@ -930,7 +930,7 @@ fn a_table_of_reads_stays_blocked_with_its_index_when_donors_are_excluded() {
     let (dir, plate) = common::demultiplexed();
     let at = dir.path();
     let reads = table(at.join("demux.tsv.gz"));
-    let donors = column(&reads, "case");
+    let donors = column(&reads, "donor");
     let out = &plate.indices[0].2;
     let rows_out = donors.iter().filter(|donor| *donor == out).count();
     assert!(rows_out > 0 && rows_out < donors.len());
@@ -956,8 +956,8 @@ fn a_table_of_reads_stays_blocked_with_its_index_when_donors_are_excluded() {
     assert_eq!(kept.names(), reads.names());
     assert_eq!(kept.nrows(), donors.len() - rows_out);
     assert_eq!(excluded.nrows(), rows_out);
-    assert!(column(&kept, "case").iter().all(|donor| donor != out));
-    assert!(column(&excluded, "case").iter().all(|donor| donor == out));
+    assert!(column(&kept, "donor").iter().all(|donor| donor != out));
+    assert!(column(&excluded, "donor").iter().all(|donor| donor == out));
     // The next step reads the table that was kept as it reads the whole one.
     let said = quiet(
         at,
@@ -972,7 +972,7 @@ fn a_table_of_reads_stays_blocked_with_its_index_when_donors_are_excluded() {
     assert!(!said.is_empty());
     let found = table(at.join("exact.tsv.gz"));
     assert!(found.nrows() > 0);
-    assert!(column(&found, "case").iter().all(|donor| donor != out));
+    assert!(column(&found, "donor").iter().all(|donor| donor != out));
 }
 
 /// A sequence in small letters is the same sequence: `table exclude
@@ -984,7 +984,7 @@ fn a_sequence_in_small_letters_is_the_same_sequence() {
     let at = dir.path();
     std::fs::write(
         at.join("cased.tsv"),
-        "case\tallele_name\tsequence\n\
+        "donor\tallele_name\tsequence\n\
          D1\tA*01\tACGTACGTAA\n\
          D1\tB*01\tacgtacgtaa\n\
          D2\tC*01\tGGGGCCCCTT\n\
@@ -1012,11 +1012,11 @@ fn a_sequence_in_small_letters_is_the_same_sequence() {
     );
     assert_eq!(
         unpacked(at, "kept.tsv.gz"),
-        "case\tallele_name\tsequence\nD2\tC*01\tGGGGCCCCTT\nD2\tD*01\t\n"
+        "donor\tallele_name\tsequence\nD2\tC*01\tGGGGCCCCTT\nD2\tD*01\t\n"
     );
     assert_eq!(
         unpacked(at, "out.tsv.gz"),
-        "case\tallele_name\tsequence\nD1\tA*01\tACGTACGTAA\nD1\tB*01\tacgtacgtaa\n"
+        "donor\tallele_name\tsequence\nD1\tA*01\tACGTACGTAA\nD1\tB*01\tacgtacgtaa\n"
     );
     quiet(
         at,
@@ -1036,7 +1036,7 @@ fn a_sequence_in_small_letters_is_the_same_sequence() {
 /// a fifth cell in the row of line `ragged` (counted from the first
 /// line, 1).
 fn wide_table(rows: usize, ragged: Option<usize>) -> String {
-    let mut text = String::from("case\tallele_name\tsequence\tcount\n");
+    let mut text = String::from("donor\tallele_name\tsequence\tcount\n");
     for row in 0..rows {
         let line = row + 2;
         let bases = ["ACGT", "GGCA", "TTAC", "CAGT"][row % 4].repeat(15);
@@ -1078,7 +1078,7 @@ fn a_row_with_a_cell_too_many_is_refused_wherever_it_stands() {
     );
     let kept = unpacked(at, "kept.tsv.gz");
     let mut lines = kept.lines();
-    assert_eq!(lines.next(), Some("case\tallele_name\tsequence\tcount"));
+    assert_eq!(lines.next(), Some("donor\tallele_name\tsequence\tcount"));
     let mut count = 0;
     for line in lines {
         assert_eq!(line.split('\t').count(), 4, "{line}");
@@ -1318,7 +1318,7 @@ fn a_pattern_that_cannot_be_decided_stops_the_command() {
 fn transform_replaces_every_match_of_the_pattern() {
     let dir = folder();
     let at = dir.path();
-    std::fs::write(at.join("d.tsv"), "case\nDonor_1_a\nD2\n").unwrap();
+    std::fs::write(at.join("d.tsv"), "donor\nDonor_1_a\nD2\n").unwrap();
     quiet(
         at,
         &[
@@ -1327,14 +1327,14 @@ fn transform_replaces_every_match_of_the_pattern() {
             "d.tsv",
             "new.tsv",
             "-c",
-            "case",
+            "donor",
             "-p",
             "_",
             "-r",
             "-",
         ],
     );
-    assert_eq!(unpacked(at, "new.tsv.gz"), "case\nDonor-1-a\nD2\n");
+    assert_eq!(unpacked(at, "new.tsv.gz"), "donor\nDonor-1-a\nD2\n");
 }
 
 /// The place a message names is the line of the file, counted over every
@@ -1372,7 +1372,7 @@ fn a_place_in_a_message_counts_every_line_of_the_file() {
     );
 
     // A row without a key in a join: the file and its line.
-    std::fs::write(at.join("left.tsv"), "case\tv\nD1\t1\ncase\tv\n\t2\n").unwrap();
+    std::fs::write(at.join("left.tsv"), "donor\tv\nD1\t1\ndonor\tv\n\t2\n").unwrap();
     let said = refused_with(
         1,
         at,
@@ -1383,12 +1383,12 @@ fn a_place_in_a_message_counts_every_line_of_the_file() {
             "donors.tsv",
             "joined.tsv",
             "-k",
-            "case",
+            "donor",
         ],
     );
     assert!(
         said.contains(
-            "left.tsv: line 4 has nothing in the column 'case', which is a key of the join"
+            "left.tsv: line 4 has nothing in the column 'donor', which is a key of the join"
         ),
         "{said}"
     );
@@ -1401,11 +1401,11 @@ fn a_place_in_a_message_counts_every_line_of_the_file() {
 fn a_table_with_carriage_returns_alone_is_refused() {
     let dir = folder();
     let at = dir.path();
-    std::fs::write(at.join("cr.tsv"), "case\tn\rD1\t1\rD2\t2\r").unwrap();
+    std::fs::write(at.join("cr.tsv"), "donor\tn\rD1\t1\rD2\t2\r").unwrap();
     let said = refused_with(
         1,
         at,
-        &["table", "select", "cr.tsv", "out.tsv", "-c", "case"],
+        &["table", "select", "cr.tsv", "out.tsv", "-c", "donor"],
     );
     assert!(
         said.contains("cr.tsv")
@@ -1413,12 +1413,12 @@ fn a_table_with_carriage_returns_alone_is_refused() {
         "{said}"
     );
     assert!(!at.join("out.tsv.gz").exists());
-    std::fs::write(at.join("crlf.tsv"), "case\tn\r\nD1\t1\r\nD2\t2\r\n").unwrap();
+    std::fs::write(at.join("crlf.tsv"), "donor\tn\r\nD1\t1\r\nD2\t2\r\n").unwrap();
     quiet(
         at,
-        &["table", "select", "crlf.tsv", "out.tsv", "-c", "case"],
+        &["table", "select", "crlf.tsv", "out.tsv", "-c", "donor"],
     );
-    assert_eq!(unpacked(at, "out.tsv.gz"), "case\nD1\nD2\n");
+    assert_eq!(unpacked(at, "out.tsv.gz"), "donor\nD1\nD2\n");
 }
 
 /// A table that is not what a command needs is named with what is
@@ -1428,7 +1428,7 @@ fn a_table_with_carriage_returns_alone_is_refused() {
 fn a_table_that_cannot_be_read_is_named_with_its_fault() {
     let dir = folder();
     let at = dir.path();
-    std::fs::write(at.join("commas.tsv"), "case,allele_name\nD1,A*01\n").unwrap();
+    std::fs::write(at.join("commas.tsv"), "donor,allele_name\nD1,A*01\n").unwrap();
     let said = refused_with(
         1,
         at,
@@ -1448,11 +1448,11 @@ fn a_table_that_cannot_be_read_is_named_with_its_fault() {
     );
     assert!(!at.join("kept.tsv.gz").exists());
 
-    std::fs::write(at.join("latin.tsv"), b"case\tn\nD1\t1\nM\xfcller\t2\n").unwrap();
+    std::fs::write(at.join("latin.tsv"), b"donor\tn\nD1\t1\nM\xfcller\t2\n").unwrap();
     let said = refused_with(
         1,
         at,
-        &["table", "select", "latin.tsv", "out.tsv", "-c", "case"],
+        &["table", "select", "latin.tsv", "out.tsv", "-c", "donor"],
     );
     assert!(
         said.contains("latin.tsv") && said.contains("line 3 is not written in UTF-8"),
@@ -1545,9 +1545,9 @@ fn names(dir: &Path, name: &str) -> Vec<String> {
         .collect()
 }
 
-const PLATE_1: &str = "case\tallele_name\tcount\n1\tA*01\t5\n2\tA*01\t7\n";
+const PLATE_1: &str = "donor\tallele_name\tcount\n1\tA*01\t5\n2\tA*01\t7\n";
 
-const PLATE_2: &str = "case\tallele_name\tcount\nP2-01\tB*01\t1\n010\tB*02\t3\n";
+const PLATE_2: &str = "donor\tallele_name\tcount\nP2-01\tB*01\t1\n010\tB*02\t3\n";
 
 /// `table collect` never reads its own earlier result. Run twice with a
 /// pattern that also names the result, it gives the same table twice.
@@ -1585,7 +1585,7 @@ fn collecting_twice_gives_the_same_table() {
     assert_eq!(lines(at, "all.tsv.gz"), first);
 
     // A third table: the result is computed anew without being asked.
-    write_gz(at, "p3.tsv.gz", "case\tallele_name\tcount\n7\tC*01\t2\n");
+    write_gz(at, "p3.tsv.gz", "donor\tallele_name\tcount\n7\tC*01\t2\n");
     let said = quiet(at, &collect);
     assert!(said.contains("Collected 5 rows"), "{said}");
 
@@ -1631,7 +1631,7 @@ fn collect_writes_over_no_table_and_collects_none_twice() {
 
 /// The table of the tests below: cells that look like numbers and are
 /// names, as donors, batches and plates are.
-const CELLS: &str = "case\tbatch\tvalue\tnote\n\
+const CELLS: &str = "donor\tbatch\tvalue\tnote\n\
 10\t1.50\t1e400\tb\n\
 2\t1.5\t007\ta\n\
 1\t12.10\t+3.5\t\n\
@@ -1649,19 +1649,19 @@ fn no_table_command_writes_over_the_table_it_reads() {
     write(at, "other.tsv", CELLS);
     let before = std::fs::read(at.join("t.tsv.gz")).unwrap();
     let commands: [&[&str]; 10] = [
-        &["select", "t.tsv.gz", "t.tsv", "-c", "case"],
-        &["sort", "t.tsv.gz", "t.tsv", "-c", "case"],
-        &["unique", "t.tsv.gz", "t.tsv", "-c", "case"],
+        &["select", "t.tsv.gz", "t.tsv", "-c", "donor"],
+        &["sort", "t.tsv.gz", "t.tsv", "-c", "donor"],
+        &["unique", "t.tsv.gz", "t.tsv", "-c", "donor"],
         &[
             "filter",
             "t.tsv.gz",
             "t.tsv",
             "-c",
-            "case",
+            "donor",
             "--pattern",
             ".",
         ],
-        &["count", "t.tsv.gz", "t.tsv", "-g", "case"],
+        &["count", "t.tsv.gz", "t.tsv", "-g", "donor"],
         &[
             "transform",
             "t.tsv.gz",
@@ -1673,8 +1673,15 @@ fn no_table_command_writes_over_the_table_it_reads() {
             "-r",
             "b",
         ],
-        &["left-join", "t.tsv.gz", "other.tsv", "t.tsv", "-k", "case"],
-        &["outer-join", "other.tsv", "t.tsv.gz", "t.tsv", "-k", "case"],
+        &["left-join", "t.tsv.gz", "other.tsv", "t.tsv", "-k", "donor"],
+        &[
+            "outer-join",
+            "other.tsv",
+            "t.tsv.gz",
+            "t.tsv",
+            "-k",
+            "donor",
+        ],
         &["exclude", "t.tsv.gz", "t.tsv", "--donors", "1"],
         &[
             "exclude",
@@ -1864,8 +1871,8 @@ fn a_table_command_writes_every_cell_as_it_reads_it() {
     assert_eq!(cells(at, "rewritten.tsv.gz", "note"), ["b", "c", "", "c"]);
 
     // The order of numbers is that of numbers, the cells stay text.
-    quiet(at, &["table", "sort", "t.tsv", "sorted.tsv", "-c", "case"]);
-    assert_eq!(cells(at, "sorted.tsv.gz", "case"), ["1", "2", "2", "10"]);
+    quiet(at, &["table", "sort", "t.tsv", "sorted.tsv", "-c", "donor"]);
+    assert_eq!(cells(at, "sorted.tsv.gz", "donor"), ["1", "2", "2", "10"]);
     assert_eq!(
         cells(at, "sorted.tsv.gz", "batch"),
         ["12.10", "1.5", "1.50", "1.50"]
@@ -1876,9 +1883,9 @@ fn a_table_command_writes_every_cell_as_it_reads_it() {
     );
     quiet(
         at,
-        &["table", "sort", "t.tsv", "down.tsv", "-c", "case", "-d"],
+        &["table", "sort", "t.tsv", "down.tsv", "-c", "donor", "-d"],
     );
-    assert_eq!(cells(at, "down.tsv.gz", "case"), ["10", "2", "2", "1"]);
+    assert_eq!(cells(at, "down.tsv.gz", "donor"), ["10", "2", "2", "1"]);
 
     // Two cells are the same when their text is the same.
     quiet(
@@ -1972,15 +1979,18 @@ fn donors_and_plates_keep_their_names_through_collect_and_join() {
     write(
         at,
         "plate1.tsv",
-        "case\tplate\tcount\n1\t7.50\t5\n2\t7.50\t7\n",
+        "donor\tplate\tcount\n1\t7.50\t5\n2\t7.50\t7\n",
     );
     write(
         at,
         "plate2.tsv",
-        "case\tplate\tcount\nP2-01\tP2\t1\n010\tP2\t3\n",
+        "donor\tplate\tcount\nP2-01\tP2\t1\n010\tP2\t3\n",
     );
     quiet(at, &["table", "collect", "plate?.tsv", "both.tsv"]);
-    assert_eq!(cells(at, "both.tsv.gz", "case"), ["1", "2", "P2-01", "010"]);
+    assert_eq!(
+        cells(at, "both.tsv.gz", "donor"),
+        ["1", "2", "P2-01", "010"]
+    );
     assert_eq!(
         cells(at, "both.tsv.gz", "plate"),
         ["7.50", "7.50", "P2", "P2"]
@@ -1989,7 +1999,7 @@ fn donors_and_plates_keep_their_names_through_collect_and_join() {
     write(
         at,
         "donors.tsv",
-        "case\tage\n010\t40\n1\t31\n2\t32\nP2-01\t33\n",
+        "donor\tage\n010\t40\n1\t31\n2\t32\nP2-01\t33\n",
     );
     let said = quiet(
         at,
@@ -2000,7 +2010,7 @@ fn donors_and_plates_keep_their_names_through_collect_and_join() {
             "donors.tsv",
             "joined.tsv",
             "-k",
-            "case",
+            "donor",
         ],
     );
     assert_eq!(cells(at, "joined.tsv.gz", "age"), ["31", "32", "33", "40"]);
@@ -2011,7 +2021,7 @@ fn donors_and_plates_keep_their_names_through_collect_and_join() {
 
     // Donors written in another way find no partner, and the command
     // says so instead of leaving empty cells without a word.
-    write(at, "others.tsv", "case\tage\n10\t40\n01\t31\n");
+    write(at, "others.tsv", "donor\tage\n10\t40\n01\t31\n");
     let said = quiet(
         at,
         &[
@@ -2021,7 +2031,7 @@ fn donors_and_plates_keep_their_names_through_collect_and_join() {
             "others.tsv",
             "alone.tsv",
             "-k",
-            "case",
+            "donor",
         ],
     );
     assert_eq!(cells(at, "alone.tsv.gz", "age"), ["", "", "", ""]);
@@ -2051,7 +2061,7 @@ fn a_filter_looks_at_the_cell_as_it_stands() {
         let mut arguments = vec!["table", "filter", "t.tsv", output.as_str(), "-c", column];
         arguments.extend(condition);
         quiet(at, &arguments);
-        cells(at, &format!("{name}.tsv.gz"), "case")
+        cells(at, &format!("{name}.tsv.gz"), "donor")
     };
     assert_eq!(
         filter("exact", "batch", &["--pattern", r"^1\.50$"]),
@@ -2068,7 +2078,7 @@ fn a_filter_looks_at_the_cell_as_it_stands() {
         ["10", "2", "2"]
     );
     assert_eq!(
-        filter("donors", "case", &["--operator", ">=", "--threshold", "2"]),
+        filter("donors", "donor", &["--operator", ">=", "--threshold", "2"]),
         ["10", "2", "2"]
     );
     let said = refused(
@@ -2105,7 +2115,7 @@ fn a_new_column_takes_the_place_of_no_other() {
     write(
         at,
         "t.tsv",
-        "case\tallele_name\tcount\nD1\tA*01\t5\nD2\tA*01\t7\nD2\tB*01\t1\n",
+        "donor\tallele_name\tcount\nD1\tA*01\t5\nD2\tA*01\t7\nD2\tB*01\t1\n",
     );
     let said = refused(
         at,
@@ -2127,12 +2137,12 @@ fn a_new_column_takes_the_place_of_no_other() {
             "-g",
             "allele_name",
             "--keep-columns",
-            "case",
+            "donor",
         ],
     );
     assert_eq!(
         lines(at, "groups.tsv.gz"),
-        ["allele_name\tcount\tcase", "A*01\t2\tD1", "B*01\t1\tD2"]
+        ["allele_name\tcount\tdonor", "A*01\t2\tD1", "B*01\t1\tD2"]
     );
     quiet(
         at,
@@ -2150,7 +2160,7 @@ fn a_new_column_takes_the_place_of_no_other() {
     assert_eq!(
         lines(at, "donors.tsv.gz"),
         [
-            "allele_name\tdonors\tcase\tcount",
+            "allele_name\tdonors\tdonor\tcount",
             "A*01\t2\tD1\t5",
             "B*01\t1\tD2\t1"
         ]
@@ -2255,7 +2265,7 @@ const FOUND: [&str; 12] = [
 ];
 
 fn found(rows: impl Iterator<Item = &'static str>) -> String {
-    let mut table = String::from("case\tallele_name\tsequence\tdb_distance\tdonor\n");
+    let mut table = String::from("donor\tallele_name\tsequence\tdb_distance\tbatch\n");
     for row in rows {
         table.push_str(row);
         table.push('\n');
@@ -2325,7 +2335,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
     write(
         at,
         "reads.tsv",
-        "well\tcase\tname\tgenomic_sequence\n1\tD1\tr1\tTTTTCAGGTGCAGCTGGTCTTTT\n",
+        "well\tdonor\tname\tgenomic_sequence\n1\tD1\tr1\tTTTTCAGGTGCAGCTGGTCTTTT\n",
     );
     quiet(
         at,
@@ -2348,7 +2358,7 @@ fn the_fasta_file_of_a_table_has_one_name_for_one_sequence() {
 /// The sequences that are not in the database are exported by comparing
 /// sequences: a name says nothing about a sequence being new. Donors are
 /// counted per sequence, whatever its name in a row. (The recipe of the
-/// guide, `--name-pattern _S --min-cases 2`, wrote the known allele that
+/// guide, `--name-pattern _S --min-donors 2`, wrote the known allele that
 /// has `_S` in its name, left out the new sequence that has the name of
 /// a known allele, and lost the sequence that two donors have under two
 /// names.)
@@ -2367,7 +2377,7 @@ fn the_sequences_that_are_not_in_the_database_are_exported() {
             "new.fasta",
             "--not-in",
             "db.fasta",
-            "--min-cases",
+            "--min-donors",
             "2",
         ],
     );
@@ -2412,7 +2422,7 @@ fn the_sequences_that_are_not_in_the_database_are_exported() {
             "to-fasta",
             "found.tsv",
             "two.fasta",
-            "--min-cases",
+            "--min-donors",
             "2",
         ],
     );
@@ -2442,15 +2452,15 @@ fn donors_are_counted_as_the_text_of_their_column() {
             "to-fasta",
             "found.tsv",
             "two.fasta",
-            "--min-cases",
+            "--min-donors",
             "2",
-            "--case-column",
+            "--donor-column",
             "donor",
         ],
     );
     assert_eq!(text(at, "two.fasta"), ">A*01_S0001\nACGTAC\n");
     // The column is read only where donors are counted. Named without
-    // --min-cases it is the same run as without it: every sequence has
+    // --min-donors it is the same run as without it: every sequence has
     // a donor, so both are written.
     quiet(
         at,
@@ -2459,7 +2469,7 @@ fn donors_are_counted_as_the_text_of_their_column() {
             "to-fasta",
             "found.tsv",
             "x.fasta",
-            "--case-column",
+            "--donor-column",
             "donor",
         ],
     );
@@ -2472,15 +2482,15 @@ fn donors_are_counted_as_the_text_of_their_column() {
 /// Two tables written one after another, as `cat` writes them, have the
 /// names of the columns twice. The second line of names is no row: it
 /// is left out and the command says so. (It was a row like any other: a
-/// read of a donor called `case`, and a column of numbers became a
+/// read of a donor called `donor`, and a column of numbers became a
 /// column of names, sorted as text.)
 #[test]
 fn a_line_that_repeats_the_names_of_the_columns_is_left_out() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
     // Two gzipped tables behind each other are one gzipped file.
-    write_gz(at, "a.tsv.gz", "case\tcount\nD1\t10\nD2\t2\n");
-    write_gz(at, "b.tsv.gz", "case\tcount\nD3\t30\nD4\t5\n");
+    write_gz(at, "a.tsv.gz", "donor\tcount\nD1\t10\nD2\t2\n");
+    write_gz(at, "b.tsv.gz", "donor\tcount\nD3\t30\nD4\t5\n");
     let mut both = std::fs::read(at.join("a.tsv.gz")).unwrap();
     both.extend(std::fs::read(at.join("b.tsv.gz")).unwrap());
     std::fs::write(at.join("both.tsv.gz"), both).unwrap();
@@ -2496,7 +2506,10 @@ fn a_line_that_repeats_the_names_of_the_columns_is_left_out() {
         "{said}"
     );
     assert_eq!(cells(at, "sorted.tsv.gz", "count"), ["2", "5", "10", "30"]);
-    assert_eq!(cells(at, "sorted.tsv.gz", "case"), ["D2", "D4", "D1", "D3"]);
+    assert_eq!(
+        cells(at, "sorted.tsv.gz", "donor"),
+        ["D2", "D4", "D1", "D3"]
+    );
 
     // A table without such a line is read without a word about it.
     let said = quiet(at, &["table", "sort", "a.tsv.gz", "one.tsv", "-c", "count"]);
@@ -2510,8 +2523,8 @@ fn a_line_that_repeats_the_names_of_the_columns_is_left_out() {
 fn a_join_says_which_column_it_gave_another_name() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    write(at, "left.tsv", "case\tcount\tgene\nD1\t10\tIGHV1-2\n");
-    write(at, "right.tsv", "case\tcount\tage\nD1\t7\t40\n");
+    write(at, "left.tsv", "donor\tcount\tgene\nD1\t10\tIGHV1-2\n");
+    write(at, "right.tsv", "donor\tcount\tage\nD1\t7\t40\n");
     let join = |more: &[&str]| {
         let arguments = [
             &[
@@ -2521,7 +2534,7 @@ fn a_join_says_which_column_it_gave_another_name() {
                 "right.tsv",
                 "out.tsv",
                 "-k",
-                "case",
+                "donor",
             ],
             more,
         ]
@@ -2535,13 +2548,13 @@ fn a_join_says_which_column_it_gave_another_name() {
     );
     assert_eq!(
         lines(at, "out.tsv.gz")[0],
-        "case\tcount\tgene\tcount_1\tage"
+        "donor\tcount\tgene\tcount_1\tage"
     );
     // With names of one's own there is nothing to say.
     let said = join(&["--right-prefix", "donor", "--again"]);
     assert!(!said.contains("another name"), "{said}");
     assert_eq!(
         lines(at, "out.tsv.gz")[0],
-        "case\tcount\tgene\tdonor_count\tdonor_age"
+        "donor\tcount\tgene\tdonor_count\tdonor_age"
     );
 }

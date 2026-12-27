@@ -172,7 +172,7 @@ mod tests {
     }
 
     #[test]
-    fn the_name_is_the_first_word_and_the_bases_are_upper_case() {
+    fn the_name_is_the_first_word_and_the_bases_are_upper_donor() {
         let db = file(">IGHV1-2*02 a remark\nacgt\nAcGt\n>IGHV1-2*04\tmore\nACGA\n");
         assert_eq!(
             load_database(db.path()).unwrap(),

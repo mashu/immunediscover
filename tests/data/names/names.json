@@ -1,5 +1,5 @@
 {
-  "about": "Names of files and folders that the folder for analyses of `immunediscover serve --workdir` takes (plain: true) and refuses (plain: false). The server (is_plain_name in src/serve/folder.rs) and the page (isPlainName in web/js/kept.js) are held to these cases. A plain name is at most 255 bytes, does not begin with a dot or a minus, has no blank at either end, no way up or down (/ or \\) and no character that is not seen (controls, marks of the direction of writing, spaces of no width, soft hyphens, tags).",
+  "about": "Names of files and folders that the folder for analyses of `immunediscover serve --work-dir` takes (plain: true) and refuses (plain: false). The server (is_plain_name in src/serve/folder.rs) and the page (isPlainName in web/js/kept.js) are held to these cases. A plain name is at most 255 bytes, does not begin with a dot or a minus, has no blank at either end, no way up or down (/ or \\) and no character that is not seen (controls, marks of the direction of writing, spaces of no width, soft hyphens, tags).",
   "names": [
     {
       "name": "analysis.json",

@@ -19,10 +19,10 @@
 // Whether two rows can be told apart is for the program to say when it
 // splits the reads. The page reads the sheet for the places of its rows.
 
-import { TableRefused, bytesOf, sizeOf, tableOf } from './tables.js';
+import { TableRefused, bytesOf, renamedNote, sizeOf, tableOf } from './tables.js';
 
 /** The columns of the index sheet, in the order the program asks for. */
-export const SHEET_COLUMNS = ['forward_index', 'reverse_index', 'case'];
+export const SHEET_COLUMNS = ['forward_index', 'reverse_index', 'donor'];
 
 /** The bases an index is written in, and the codes for several of them. */
 const INDEX_LETTERS = 'ACGTRYSWKMBDHVN';
@@ -110,7 +110,8 @@ function rowsOfSheet(bytes) {
     throw error instanceof TableRefused ? new SheetRefused(error.message) : error;
   }
   if (table.columns.length !== SHEET_COLUMNS.length || table.columns.some((name, i) => name !== SHEET_COLUMNS[i])) {
-    throw new SheetRefused(`its first line must name exactly the columns ${SHEET_COLUMNS.join(', ')}, in this order, separated by tabs or by commas; it names: ${table.columns.join(', ')}`);
+    const renamed = renamedNote(table.columns);
+    throw new SheetRefused(`its first line must name exactly the columns ${SHEET_COLUMNS.join(', ')}, in this order, separated by tabs or by commas; it names: ${table.columns.join(', ')}${renamed ? `. ${renamed}` : ''}`);
   }
   const rows = table.rows.map(([forwardCell, reverseCell, donor], at) => {
     const row = at + 1;

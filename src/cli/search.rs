@@ -155,8 +155,8 @@ pub struct ExactArgs {
     /// Minimum reads of a donor relative to what a donor of the plate
     /// usually has (the median). A well below it is not reported at all, and
     /// a warning names it: what it holds may have come from other wells
-    #[arg(verbatim_doc_comment, long = "min-case-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
-    min_case_median_ratio: f64,
+    #[arg(verbatim_doc_comment, long = "min-donor-median-ratio", value_name = "RATIO", default_value_t = 0.05, value_parser = non_negative, allow_negative_numbers = true, help_heading = THRESHOLDS)]
+    min_donor_median_ratio: f64,
     /// Minimum share of an allele in the reads of a donor relative to what
     /// that allele usually has across donors (its median). Removes traces
     /// carried over from other wells
@@ -178,7 +178,7 @@ pub struct ExactArgs {
         help_heading = THRESHOLDS
     )]
     allele_thresholds: Option<PathBuf>,
-    /// Table with the columns name and ratio: a minimum gene_share_of_case
+    /// Table with the columns name and ratio: a minimum gene_share_of_donor
     /// for each gene listed (a name of an allele stands for that allele
     /// alone)
     #[arg(
@@ -270,7 +270,7 @@ impl ExactArgs {
             alleles: self.fasta,
             output: self.output,
             search,
-            min_case_median_ratio: self.min_case_median_ratio,
+            min_donor_median_ratio: self.min_donor_median_ratio,
             min_allele_median_ratio: self.min_allele_median_ratio,
             min_gene_median_ratio: self.min_gene_median_ratio,
             reference_genes: self.reference_genes,

@@ -88,7 +88,7 @@ fn options_beside_the_result_are_no_settings() {
 fn the_inputs_of_a_run_are_the_files_it_names_or_opens() {
     let dir = tempfile::tempdir().unwrap();
     let at = dir.path();
-    let reads = write(at, "reads.tsv", "well\tcase\n1\tD1\n");
+    let reads = write(at, "reads.tsv", "well\tdonor\n1\tD1\n");
     let genome = write(at, "genome.fa", ">chr1\nACGT\n");
     // Named on the command line as the value of an option, and
     // never read.

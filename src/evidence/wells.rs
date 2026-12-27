@@ -1,9 +1,9 @@
 //! Which donor every well holds.
 //!
 //! A sample is measured per well: reads, copies and evidence belong to
-//! the well. A donor is a case. Where donors are counted or compared
-//! (`donors_seen`, `carriers`, `segregates`), two wells that hold the
-//! same case are one donor.
+//! the well. A donor is a name of the column `donor`. Where donors are
+//! counted or compared (`donors_seen`, `carriers`, `segregates`), two
+//! wells that hold the same donor are one donor.
 
 use std::collections::HashMap;
 
@@ -25,15 +25,15 @@ impl Wells {
         }
     }
 
-    /// The wells as they are keyed, by well and case: wells with the
-    /// same case hold the same donor.
+    /// The wells as they are keyed, by well and donor: wells with the
+    /// same donor are one donor.
     pub fn of(keys: &[Donor]) -> Self {
         let mut numbers: HashMap<&str, usize> = HashMap::new();
         let donor_of = keys
             .iter()
-            .map(|(_, case)| {
+            .map(|(_, donor)| {
                 let next = numbers.len();
-                *numbers.entry(case.as_str()).or_insert(next)
+                *numbers.entry(donor.as_str()).or_insert(next)
             })
             .collect();
         Wells {
@@ -75,8 +75,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wells_with_one_case_are_one_donor() {
-        let key = |well: &str, case: &str| (well.to_string(), case.to_string());
+    fn wells_of_one_donor_are_one_donor() {
+        let key = |well: &str, donor: &str| (well.to_string(), donor.to_string());
         let wells = Wells::of(&[key("1", "D1"), key("2", "D2"), key("3", "D1")]);
         assert_eq!((wells.len(), wells.donors()), (3, 2));
         assert_eq!(wells.donor_of(0), wells.donor_of(2));

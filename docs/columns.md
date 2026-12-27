@@ -43,7 +43,7 @@ learned, so the three columns that rest on it are left to the two
 | Column | Meaning |
 |---|---|
 | `well` | Well of the plate: the row number of the donor in the index sheet. |
-| `case` | Donor identifier, as given in the index sheet. |
+| `donor` | Donor identifier, as given in the index sheet. |
 | `gene` | Gene of the sequence: the part of the name of `nearest_allele` before `*`. |
 | `allele_name` | Name of the sequence. The name of the database allele if the sequence is one; otherwise the name of the nearest allele followed by `_S` and four digits worked out from the bases of the sequence (`IGHV1-69*01_S1234`). The same sequence has the same name in every donor and command of a run, and in other runs unless another sequence named after the same allele draws the same digits ([names across runs](discover-alleles.md#names-across-runs)): across runs, `sequence` identifies an allele, the name labels it. |
 | `nearest_allele` | The database allele the sequence is nearest to: the one with the fewest substituted, inserted and deleted bases beside it. Of several alleles that are equally near, the one that stands first in the FASTA file: the order of the file decides such a tie, and with it the name of a new sequence. In `discover alleles`, where the reads show that a new sequence lies in another gene, the nearest allele of that gene ([how](discover-alleles.md#the-gene-of-a-new-sequence)). Equal to `allele_name` for a database allele. |
@@ -59,7 +59,7 @@ rows in a donor, one per version of those bases; see `flank_index`.
 
 ### A donor in two wells
 
-The index sheet may name the same donor (`case`) for two wells. The
+The index sheet may name the same donor for two wells. The
 tables keep the two apart: a row belongs to one well, the one in `well`,
 and "the donor" of a row is that well of the donor.
 
@@ -67,7 +67,7 @@ and "the donor" of a row is that well of the donor.
   `full_count`, `full_ratio`, the columns of [the plate](#the-plate),
   `copies`, `evidence`, `relation` and the read quality are those of
   the well of the row. Two wells of a donor are two measurements.
-- **Where donors are counted, a donor is a `case`.** Two wells of one
+- **Where donors are counted, a donor is a name in `donor`.** Two wells of one
   donor are one donor in `donors_seen`, `carriers` and `segregates`, in
   the donors that [`analyze chimera`](commands.md#analyze-chimera)
   counts, and in [`analyze haplotypes`](commands.md#analyze-haplotypes).
@@ -145,16 +145,16 @@ columns are always those of the rows in the table.
 | Column | Meaning |
 |---|---|
 | `gene_count` | Reads of the gene in this donor: `count` summed over its sequences. |
-| `case_count` | Reads of all genes in this donor: `count` summed over its sequences in the table. With `--gene-prefix` of `search exact`, only the genes whose name starts with that text are summed: the reads of control genes are not counted among the reads of a donor. |
+| `donor_count` | Reads of all genes in this donor: `count` summed over its sequences in the table. With `--gene-prefix` of `search exact`, only the genes whose name starts with that text are summed: the reads of control genes are not counted among the reads of a donor. |
 | `allele_share_of_gene` | `count` divided by `gene_count`: the share of the gene's reads in this donor that belong to this sequence. About 0.5 for each allele of a heterozygous donor, 1 for a homozygous one. |
-| `allele_share_of_case` | `count` divided by `case_count`: the reads of the sequence as a share of all the donor's reads. For a control gene, its reads beside the donor's reads, which it is not a part of. Empty when `case_count` is 0: a donor in which only control genes were found. |
-| `gene_share_of_case` | `gene_count` divided by `case_count`: the reads of the gene as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. For a control gene and for a donor with a `case_count` of 0 as in `allele_share_of_case`. |
-| `cross_case_median_count` | What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor. |
-| `cross_case_median_allele_count` | The median `count` of this sequence in the donors that have it. |
-| `cross_case_median_gene_count` | What is usual on the plate for the gene: the median `gene_count` over the donors that have the gene, each donor once, however many of its alleles the donor has. |
-| `case_to_cross_case_median_ratio` | `case_count` divided by its median over the donors with such reads, each donor once: how many reads this donor has beside what is usual on the plate. Far below 1 is a well that is all but empty. |
-| `allele_to_cross_case_median_ratio` | `allele_share_of_case` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is. |
-| `gene_to_cross_case_median_ratio` | `gene_share_of_case` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is. |
+| `allele_share_of_donor` | `count` divided by `donor_count`: the reads of the sequence as a share of all the donor's reads. For a control gene, its reads beside the donor's reads, which it is not a part of. Empty when `donor_count` is 0: a donor in which only control genes were found. |
+| `gene_share_of_donor` | `gene_count` divided by `donor_count`: the reads of the gene as a share of all the donor's reads. A gene far below its usual share may be deleted on one chromosome. For a control gene and for a donor with a `donor_count` of 0 as in `allele_share_of_donor`. |
+| `cross_donor_median_count` | What is usual on the plate for a sequence of this gene: the median `count` over every sequence of the gene in every donor. |
+| `cross_donor_median_allele_count` | The median `count` of this sequence in the donors that have it. |
+| `cross_donor_median_gene_count` | What is usual on the plate for the gene: the median `gene_count` over the donors that have the gene, each donor once, however many of its alleles the donor has. |
+| `donor_to_cross_donor_median_ratio` | `donor_count` divided by its median over the donors with such reads, each donor once: how many reads this donor has beside what is usual on the plate. Far below 1 is a well that is all but empty. |
+| `allele_to_cross_donor_median_ratio` | `allele_share_of_donor` divided by its median over the donors that have the sequence: the share of this donor's reads that show the sequence beside the share that is usual for it. Shares and not reads, so a donor with few reads has it near 1 like the others. Far below 1 suggests reads carried over from another well. Empty where the share is. |
+| `gene_to_cross_donor_median_ratio` | `gene_share_of_donor` divided by its median over the donors that have the gene, each donor once: the share of this donor's reads that are of the gene beside the share that is usual for it. About 0.5 is what a donor shows that lacks the gene on one chromosome. Empty where the share is. |
 
 **The donors that have it.** What is usual for a gene or a sequence is
 asked of the donors that have it, not of those that show a few stray
@@ -255,7 +255,7 @@ Added by [`analyze chimera`](commands.md#analyze-chimera) to the table
 it is given. All but `chimera_in_donor` are the same in every row of a
 sequence. A chimera is made in a well, so the two sequences it could be
 joined from are looked for in the well, and reads are compared there;
-donors are counted by `case`, a donor in two wells once.
+donors are counted by `donor`, a donor in two wells once.
 
 | Column | Meaning |
 |---|---|
@@ -321,3 +321,43 @@ immunediscover search genome novel.tsv.gz located.tsv grch38
 
 `allele_name` and `sequence` are the defaults of `--allele-column`,
 `--name-column` and `--sequence-column`.
+
+## Names of earlier versions
+
+Up to 0.16.0 the tables called the donor `case` in some columns and
+`donor` in others. Since 0.17.0 it is `donor` everywhere, in the tables
+the program writes and in those it reads, the index sheet included:
+
+| Up to 0.16.0 | Since 0.17.0 |
+|---|---|
+| `case` | `donor` |
+| `case_count` | `donor_count` |
+| `allele_share_of_case` | `allele_share_of_donor` |
+| `gene_share_of_case` | `gene_share_of_donor` |
+| `cross_case_median_count` | `cross_donor_median_count` |
+| `cross_case_median_allele_count` | `cross_donor_median_allele_count` |
+| `cross_case_median_gene_count` | `cross_donor_median_gene_count` |
+| `allele_to_cross_case_median_ratio` | `allele_to_cross_donor_median_ratio` |
+| `gene_to_cross_case_median_ratio` | `gene_to_cross_donor_median_ratio` |
+| `case_to_cross_case_median_ratio` | `donor_to_cross_donor_median_ratio` |
+| `other_case` | `other_donor` |
+
+The options named after them, and one other, were renamed with them:
+
+| Up to 0.16.0 | Since 0.17.0 |
+|---|---|
+| `--case-column` | `--donor-column` |
+| `--case-pattern` | `--donor-pattern` |
+| `--min-cases` | `--min-donors` |
+| `--min-case-median-ratio` | `--min-donor-median-ratio` |
+| `--workdir` | `--work-dir` |
+
+A table of an earlier version is not read as if it had the new names.
+Where a command needs one of these columns and the table has it under
+its old name, the command stops and says so: make the table again with
+this version, or rename the column in the first line of the file. The
+web app does not read such a table either, and says the same. An option
+of an earlier version is refused with its new name. What `discover
+alleles` keeps in its work folder, and the record of a run beside its
+results, are made anew by this version: neither is used by a program
+built from other sources.

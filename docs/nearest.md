@@ -67,7 +67,7 @@ the end of the read counts for. They rarely need changing.
 
 | Column | Meaning |
 |---|---|
-| `well`, `case` | Well and donor of the read. Only when the reads come from a demultiplexed table. |
+| `well`, `donor` | Well and donor of the read. Only when the reads come from a demultiplexed table. |
 | `read` | Name of the read. |
 | `allele` | Name of the best matching sequence of the database. |
 | `strand` | `+` if the read matches as written, `-` if its reverse complement does. |

@@ -146,15 +146,15 @@ function detailOf(entry, { readsIn, saidOf, model, errors, limit }) {
  * have (`--max-parent-ratio`), or null. All else is read from the table.
  */
 export function chimeraSummary(table, { model, exclusion = null, limit = null }) {
-  const rows = onePerWell(records(table, ['flank_index', 'well', 'case', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']));
+  const rows = onePerWell(records(table, ['flank_index', 'well', 'donor', 'allele_name', 'nearest_allele', 'db_distance', 'sequence', 'count', 'chimera', 'chimera_reason', 'chimera_in_donor', 'chimera_start', 'chimera_end', 'chimera_overlap', 'chimera_overlap_first', 'chimera_overlap_last', 'chimera_start_differences', 'chimera_end_differences', 'plate_wells_with_more', 'plate_reads_could_come_from', 'plate_nearest_well_with_more', 'chimera_donors', 'chimera_other_donors', 'chimera_parent_ratio', 'chimera_probability']));
   if (rows.length === 0) return h('p', { class: 'empty' }, 'The table has no rows.');
   const judged = judgedOf(rows, isNew);
   const errors = errorRateOf(table);
   const count = (answer) => judged.filter((entry) => entry.answer === answer).length;
   // The reads of a named sequence in the donor of a row.
   const reads = new Map();
-  for (const row of rows) reads.set(`${row.allele_name}\t${row.well ?? ''}\t${row.case}`, numberOf(row.count));
-  const donorOfWell = new Map(rows.map((row) => [numberOf(row.well), row.case]));
+  for (const row of rows) reads.set(`${row.allele_name}\t${row.well ?? ''}\t${row.donor}`, numberOf(row.count));
+  const donorOfWell = new Map(rows.map((row) => [numberOf(row.well), row.donor]));
   const readsIn = (name, row) => reads.get(`${name}\t${row.well ?? ''}\t${row.donor ?? donorOfWell.get(row.well) ?? ''}`) ?? null;
   // What the table says of a named sequence in a well: could its reads have come from another well?
   const said = new Map(rows.map((row) => [`${row.allele_name}\t${row.well ?? ''}`, { withMore: row.plate_wells_with_more === '' ? null : row.plate_wells_with_more, cameFrom: row.plate_reads_could_come_from, nearest: row.plate_nearest_well_with_more }]));

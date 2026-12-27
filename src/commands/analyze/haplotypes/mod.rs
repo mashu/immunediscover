@@ -54,7 +54,7 @@ pub struct HaplotypesParams {
     /// Where to write the blocks, alleles that are inherited together,
     /// if anywhere.
     pub blocks: Option<PathBuf>,
-    pub case_column: String,
+    pub donor_column: String,
     pub allele_column: String,
     /// A file with the order of the genes, where their names do not tell it.
     pub gene_order: Option<PathBuf>,
@@ -66,7 +66,7 @@ impl HaplotypesParams {
     /// what is read or over another.
     fn check(&self) -> Result<()> {
         let mut checked = vec![Input::table(&self.input, "alleles found per donor")
-            .columns(&[&self.case_column, &self.allele_column])];
+            .columns(&[&self.donor_column, &self.allele_column])];
         if let Some(order) = &self.gene_order {
             // A list of one gene looks like a header without rows.
             checked.push(Input::table(order, "order of the genes").may_be_empty());
@@ -243,7 +243,7 @@ pub fn run(params: &HaplotypesParams) -> Result<()> {
     );
     let (_, rows) = results::read(
         &params.input,
-        &Needs::names(&params.case_column, &params.allele_column),
+        &Needs::names(&params.donor_column, &params.allele_column),
     )?;
     let carried = carried(&rows);
     let alleles: usize = carried.genes.values().map(|gene| gene.alleles.len()).sum();

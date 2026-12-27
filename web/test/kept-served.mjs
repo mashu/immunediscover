@@ -1,5 +1,5 @@
 // The page's way of keeping analyses (kept.js) against the folder of a
-// real `immunediscover serve --workdir`. `tests/serve.rs` starts the
+// real `immunediscover serve --work-dir`. `tests/serve.rs` starts the
 // server and runs this script with node:
 //
 //   node web/test/kept-served.mjs <port> <folder of the analyses>

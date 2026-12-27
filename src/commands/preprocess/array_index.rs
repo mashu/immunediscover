@@ -282,7 +282,7 @@ mod tests {
             number: 1,
             forward: Index::new(forward),
             reverse: Index::new(reverse),
-            case: "D1".to_string(),
+            donor: "D1".to_string(),
             kept: true,
         }
     }

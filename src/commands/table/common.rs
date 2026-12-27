@@ -142,7 +142,7 @@ impl Pattern {
     }
 
     /// Whether the pattern is found in `text`. `place` says where the
-    /// text stands (`plate.tsv: line 7, column 'case'`), for the message
+    /// text stands (`plate.tsv: line 7, column 'donor'`), for the message
     /// when the engine gives up.
     pub fn found_in(&self, text: &str, place: &dyn Fn() -> String) -> Result<bool> {
         self.regex

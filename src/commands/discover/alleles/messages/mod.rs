@@ -88,14 +88,14 @@ pub const LEGACY_BLAST: &str = "Assigning the reads with BLAST is the legacy way
 
 /// One line on the result: how many of the reported sequences are known
 /// alleles and how many are not in the database.
-pub(super) fn report_what_was_found(names: &[String], cases: &[Option<String>], db: &[Allele]) {
+pub(super) fn report_what_was_found(names: &[String], donors: &[Option<String>], db: &[Allele]) {
     let known_names: HashSet<&str> = db.iter().map(|allele| allele.name.as_str()).collect();
     let reported: HashSet<&str> = names.iter().map(String::as_str).collect();
     let known = reported
         .iter()
         .filter(|name| known_names.contains(*name))
         .count();
-    let donors: HashSet<&str> = cases.iter().flatten().map(String::as_str).collect();
+    let donors: HashSet<&str> = donors.iter().flatten().map(String::as_str).collect();
     info!(
         "{}",
         what_was_found(donors.len(), known, reported.len() - known, names.len())

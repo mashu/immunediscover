@@ -114,7 +114,7 @@ pub fn absorb_errors(
 /// The cells of the rows that absorbing reads looks at.
 struct Rows {
     wells: Vec<String>,
-    cases: Vec<String>,
+    donors: Vec<String>,
     genes: Vec<String>,
     segments: Vec<String>,
     cores: Vec<String>,
@@ -130,7 +130,7 @@ impl Rows {
         let text = |name: &str| clusters.written(name);
         Ok(Rows {
             wells: text("well")?,
-            cases: text("case")?,
+            donors: text("donor")?,
             genes: text("gene")?,
             segments: text("qseq")?,
             cores: text("aln_qseq")?,
@@ -154,7 +154,7 @@ fn moves(
     settings: &AbsorbSettings,
     stands: &[bool],
 ) -> Result<(Vec<Move>, usize)> {
-    let groups = clusters.group_by(&["well", "case", "gene"])?;
+    let groups = clusters.group_by(&["well", "donor", "gene"])?;
     let per_group: Vec<(Vec<Move>, usize)> = groups
         .iter()
         .collect::<Vec<_>>()
@@ -192,7 +192,7 @@ fn moves(
 fn absorbed_table(rows: &Rows, taken: &[Move]) -> Result<Frame> {
     let Rows {
         wells,
-        cases,
+        donors,
         genes,
         segments,
         cores,
@@ -211,8 +211,8 @@ fn absorbed_table(rows: &Rows, taken: &[Move]) -> Result<Frame> {
             Column::from_strings(taken.iter().map(|t| wells[t.1].as_str())),
         ),
         (
-            "case",
-            Column::from_strings(taken.iter().map(|t| cases[t.1].as_str())),
+            "donor",
+            Column::from_strings(taken.iter().map(|t| donors[t.1].as_str())),
         ),
         (
             "gene",
@@ -385,7 +385,7 @@ mod tests {
         // flank. Donor D2: the same error read, with nothing to go to.
         let mut clusters = Frame::from_columns([
             ("well", Column::from_ints([1, 1, 1, 2])),
-            ("case", Column::from_strings(["D1", "D1", "D1", "D2"])),
+            ("donor", Column::from_strings(["D1", "D1", "D1", "D2"])),
             ("gene", Column::from_strings(["G"; 4])),
             ("sseqid", Column::from_strings(["G*01"; 4])),
             (

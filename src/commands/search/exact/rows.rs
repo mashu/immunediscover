@@ -14,7 +14,7 @@ use crate::seq::gene_of;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Shown {
     pub well: String,
-    pub case: String,
+    pub donor: String,
     pub allele: String,
     pub parts: Vec<String>,
 }
@@ -37,7 +37,7 @@ pub struct Version {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CountRow {
     pub well: String,
-    pub case: String,
+    pub donor: String,
     pub gene: String,
     /// The allele, by its name in the database.
     pub allele: String,
@@ -75,7 +75,7 @@ impl CountRow {
             gene: gene_of(&shown.allele).to_string(),
             sequence: shown.parts.get(sequence_at).cloned().unwrap_or_default(),
             well: shown.well,
-            case: shown.case,
+            donor: shown.donor,
             allele: shown.allele,
             parts: shown.parts,
             count: 0,
@@ -92,7 +92,7 @@ impl CountRow {
     pub fn variant(&self) -> Variant<'_> {
         Variant {
             well: &self.well,
-            case: &self.case,
+            donor: &self.donor,
             gene: &self.gene,
             name: &self.allele,
             sequence: &self.sequence,

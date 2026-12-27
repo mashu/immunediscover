@@ -116,7 +116,7 @@ pub fn donors(reports: &[Report<'_>], names: &[String]) -> Result<Frame> {
         .collect();
     let rows = Rows(rows);
     Frame::from_columns([
-        ("case", rows.text(|(_, donor)| &names[donor.donor])),
+        ("donor", rows.text(|(_, donor)| &names[donor.donor])),
         ("stretch_id", rows.whole(|&(id, _)| id)),
         ("haplotype_a", rows.whole(|(_, donor)| donor.listed.0 + 1)),
         ("haplotype_b", rows.whole(|(_, donor)| donor.listed.1 + 1)),

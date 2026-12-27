@@ -17,7 +17,7 @@ use super::assign::AssignedRead;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OfWell {
     /// The donor and the two indices of the row of the sheet.
-    case: String,
+    donor: String,
     forward_index: String,
     reverse_index: String,
     /// The reads, the sum of their lengths and the sum of the squares
@@ -44,7 +44,7 @@ fn in_units(expected_errors: f64) -> u64 {
 impl OfWell {
     pub(super) fn new(well: &Well) -> Self {
         OfWell {
-            case: well.case.clone(),
+            donor: well.donor.clone(),
             forward_index: well.forward.text(),
             reverse_index: well.reverse.text(),
             reads: 0,
@@ -131,7 +131,7 @@ impl OfWell {
 /// The columns of the table of wells.
 pub const WELL_COLUMNS: [&str; 11] = [
     "well",
-    "case",
+    "donor",
     "forward_index",
     "reverse_index",
     "count",
@@ -144,7 +144,7 @@ pub const WELL_COLUMNS: [&str; 11] = [
 ];
 
 /// The wells of the sheet that could be given reads, sorted by well
-/// ([`WELL_COLUMNS`]): `well`, the donor (`case`) and the two indices of
+/// ([`WELL_COLUMNS`]): `well`, `donor` and the two indices of
 /// its row of the sheet, then `count`, `mean_length` and `std_length` of
 /// its reads, the median of their expected errors, and for merged reads
 /// the mean overlap of their two reads, the mean number of bases on
@@ -169,8 +169,8 @@ pub(super) fn well_statistics(of_wells: &BTreeMap<usize, OfWell>) -> Result<Fram
             Column::from_ints(of_wells.keys().map(|well| *well as i64)),
         ),
         (
-            "case",
-            Column::from_strings(wells().map(|of| of.case.as_str())),
+            "donor",
+            Column::from_strings(wells().map(|of| of.donor.as_str())),
         ),
         (
             "forward_index",
@@ -229,14 +229,14 @@ pub(super) mod tests {
         number: usize,
         forward: &str,
         reverse: &str,
-        case: &str,
+        donor: &str,
         kept: bool,
     ) -> Well {
         Well {
             number,
             forward: Index::new(forward),
             reverse: Index::new(reverse),
-            case: case.to_string(),
+            donor: donor.to_string(),
             kept,
         }
     }
@@ -285,7 +285,7 @@ pub(super) mod tests {
         assert_eq!(of.median_expected_errors(), Some(0.25));
         assert_eq!(
             (
-                of.case.as_str(),
+                of.donor.as_str(),
                 of.forward_index.as_str(),
                 of.reverse_index.as_str()
             ),

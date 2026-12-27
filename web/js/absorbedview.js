@@ -16,10 +16,10 @@ import { numberOf, records, withThousands } from './tables.js';
  */
 export function absorbedOf(table) {
   const bySequence = new Map();
-  for (const row of records(table, ['case', 'sequence', 'reads', 'change', 'position'])) {
+  for (const row of records(table, ['donor', 'sequence', 'reads', 'change', 'position'])) {
     if (!row.sequence) continue;
     if (!bySequence.has(row.sequence)) bySequence.set(row.sequence, []);
-    bySequence.get(row.sequence).push({ donor: row.case, position: numberOf(row.position), change: row.change, reads: numberOf(row.reads) ?? 0 });
+    bySequence.get(row.sequence).push({ donor: row.donor, position: numberOf(row.position), change: row.change, reads: numberOf(row.reads) ?? 0 });
   }
   return bySequence;
 }
