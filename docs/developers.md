@@ -646,10 +646,11 @@ The evidence columns of `discover alleles` are not in immunediscover.jl;
       homozygous. An allele that is counted in a donor who has a longer or
       a shorter one that the database lacks is named in a warning
       (`exact/other_end.rs`).
-    - **D genes of a few bases.** TRDD1*03 (`GATATAGT`) also stands 28
-      bases before the gene in every person, and was reported for every
-      donor whose reads reach so far. An allele of fewer than 12 bases now
-      counts only beside a recombination signal.
+    - **D genes of a few bases.** The gene TRDD1 has 8 bases, and 28 bases
+      before it stand 8 that differ from it in one. On a made-up plate with
+      an allele of these bases it was reported for every donor whose reads
+      reach so far. An allele of fewer than 12 bases now counts only beside
+      a recombination signal.
     - **Donors with few genes left.** Which donors have a gene, and which
       only show strays of it, was judged by the share of the gene in the
       reads of the donor. A cell line that has a single D gene left gives it

@@ -554,9 +554,10 @@ genes of the seven human loci in the reference genome (GRCh38) none gives
 this warning.
 
 **A D gene of a few bases.** So few bases stand elsewhere in a locus by
-chance. The human genome has `GATATAGT` 28 bases before the gene TRDD1, and
-that is the allele TRDD1*03: every donor whose reads reach so far would have
-it. An allele of fewer than 12 bases is therefore counted only where the
+chance. The gene TRDD1 is `GAAATAGT`, and 28 bases before it the human genome
+has `GATATAGT`. On a made-up plate on which a few donors had an allele with
+just these bases, every donor whose reads reach so far seemed to have it.
+An allele of fewer than 12 bases is therefore counted only where the
 three needed bases of a heptamer stand next to it on one side at least; the
 command says which alleles were found elsewhere, and in how many reads. This
 holds for D genes, which have a signal on both sides.
