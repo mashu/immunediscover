@@ -230,7 +230,11 @@ the file can be added to the database in step 6
 
 Open `novel.fasta` and see whether the number of sequences is what you
 expected from the table: the rows whose `allele_name` is not their
-`nearest_allele`, counted by sequence. If the command warns that a
+`nearest_allele`, counted by sequence. A sequence that one donor has is more
+often an error than an allele, so `--min-cases 2` leaves it out. Where it is
+an allele, that donor will look homozygous for the gene, with
+[`copies`](commands.md#analyze-genotype) near 1; add the sequence by hand
+when you are sure of it. If the command warns that a
 sequence is not carried the way an allele is, it is probably a gene that
 the database lacks; settle what it is before step 6
 ([table to-fasta](commands.md#table-to-fasta)).

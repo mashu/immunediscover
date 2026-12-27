@@ -595,7 +595,7 @@ reads an allele had in a donor.
 |---|---|---|
 | `-g`, `--gene` | V | Gene type: `V`, `D` or `J`. Decides on which side of the allele the recombination signal is expected. |
 | `-c`, `--min-count` | 5 | Minimum reads of an allele in a donor (`count`: all reads that contain the allele, whatever is next to it). |
-| `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`ratio`). Removes weak second alleles that are errors. |
+| `-r`, `--min-ratio` | 0.1 | Minimum reads relative to the best allele of the same gene in the donor (`ratio`). Removes weak second alleles that are errors. This is as high as it should be: on made-up plates on which alleles are copied very unequally, 0.02 to 0.1 gave 29 to 31 wrong genotypes of about 4,500, and 0.2 gave 137, all of them donors whose second allele was removed. On ordinary plates none of these values changed a genotype. |
 | `--min-full-count` | as `--min-count` | Minimum reads that show the allele with the same bases next to it (`full_count`; a read with one of these bases read differently [counts with the others](columns.md#counts)). It cannot be larger than `--min-count`, of which these reads are a part. An allele that passes `--min-count` and `--min-ratio` but has no version of the neighbouring bases with this many reads is not reported; a warning names such alleles and says in how many donors it happened. |
 | `--min-full-ratio` | as `--min-ratio` | Minimum of those reads relative to the best of the same gene in the donor (`full_ratio`). |
 | `--min-case-median-ratio` | 0.05 | Minimum for the reads of a donor relative to what a donor of the plate usually has (`case_to_cross_case_median_ratio`). A well below it is all but empty: what stands in it may have come from other wells, and of two alleles one can be missing by chance. Nothing of it is reported, and a warning names the well. 0 reports every well. |
@@ -1255,6 +1255,18 @@ immunediscover discover dgenes demux.tsv.gz IGHD.fasta d_found.tsv.gz
 | `-r`, `--min-ratio` | 0.2 | Minimum ratio to the gene's best allele for a found D to be reported ([what counts as one gene](#the-gene-a-found-sequence-is-held-against)). |
 | `--max-reads` | 0 | Use only the first N reads. |
 
+These numbers were chosen, not derived. On two made-up plates
+(`scripts/check-genomic.py`), with a third of the human D genes left out of
+the database at a time, all 25 are found again and nothing else is reported.
+What an allele has to have to be learned from (3 to 40 reads, a ratio of
+0.05 to 0.6), the doubt (0.1 to 0.7) and the log-odds (0 to 3) made no
+difference to that. `--min-ratio` does. On the plate whose alleles are copied
+very unequally the donors have 702 alleles with 20 reads or more, each counted
+once for every donor that has it: 661 of them were found at 0.2, 701 at 0.1
+and 597 at 0.4. The default misses no gene there, only some of its donors. To
+know every donor, put what was found into the database and count with
+[`search exact`](#search-exact), or give `--min-ratio 0.1`.
+
 **Output**, one row per D sequence per donor, built like every table of
 sequences ([Columns of the result tables](columns.md)):
 
@@ -1852,6 +1864,13 @@ chance is 0.73 for a donor with 5 reads of its one allele, 0.28 with 10,
 is `undecided`. With `--max-missed 1` every donor with one allele is
 called homozygous.
 
+The two reads for every three are an assumption, and an allele copied worse
+than that is missed more often than `second_missed` says. On made-up plates
+of five kinds of genes, 4 of 5,121 homozygous donors were heterozygous when
+the alleles were copied about equally, and 28 of 2,732, one in a hundred,
+when they were copied very unequally. The column `copies` helps: near 1, one
+of the two may be missing.
+
 **Two genes under one name.** The primers can read a gene that the
 database lacks: a pseudogene, or a copy that lies elsewhere. Its reads go
 to the gene nearest to it, in every donor, and that gene then looks
@@ -1881,7 +1900,7 @@ first names them:
 | Column | Meaning |
 |---|---|
 | `case`, `gene` | Donor and gene. |
-| `genotype` | `homozygous` (one allele passes, with reads enough to have seen a second), `undecided` (one allele passes, with too few reads to tell), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome; more than two point to a duplicated gene, to reads from another well, or to an error that passed. |
+| `genotype` | `homozygous` (one allele passes, with reads enough to have seen a second), `undecided` (one allele passes, with too few reads to tell), `heterozygous` (two) or `more than two alleles`. One allele is also what a donor shows who lacks the gene on one chromosome, and one whose other allele is not in the database, such as a new allele that no second donor has (`table to-fasta --min-cases 2` leaves it out): `copies` is then near 1 and not near 2. More than two point to a duplicated gene, to reads from another well, or to an error that passed. |
 | `allele_1`, `allele_2` | The two alleles, most reads first; of two with the same reads, the one whose name comes first (`allele_2` is empty where one allele passes). |
 | `count_1`, `count_2` | Their reads in the donor, as described above. `count_2` is that of the allele with the second most reads, also when only one is called. |
 | `share_1`, `share_2` | Their shares of `total_count`. |

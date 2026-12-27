@@ -560,6 +560,11 @@ pub fn run(params: &ToFastaParams) -> Result<()> {
             found.len(),
             params.min_cases
         );
+        if params.not_in.is_some() && found.len() < before {
+            info!(
+                "  Of the others some may be alleles that few donors have. Such a donor shows only its other allele of the gene when `search exact` counts with this file, and `analyze genotype` calls it homozygous, with `copies` near 1"
+            );
+        }
     }
 
     if params.not_in.is_some() {

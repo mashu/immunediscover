@@ -361,6 +361,11 @@ mod tests {
     /// The plate columns of donors, one in a well, with the reads of their
     /// alleles. The letters before the star name the gene.
     fn plate_of(rows: &[(String, &str, i64)]) -> Frame {
+        plate_in(rows, None)
+    }
+
+    /// The same, with the reads of a donor counted over the genes of a locus.
+    fn plate_in(rows: &[(String, &str, i64)], locus: Option<&str>) -> Frame {
         let of = |value: fn(&(String, &str, i64)) -> String| {
             Column::from_strings(rows.iter().map(value).collect::<Vec<_>>())
         };
@@ -376,8 +381,38 @@ mod tests {
             ("count", Column::from_ints(rows.iter().map(|row| row.2))),
         ])
         .unwrap();
-        add_plate_context(&mut frame, &NAMED, None).unwrap();
+        add_plate_context(&mut frame, &NAMED, locus).unwrap();
         frame
+    }
+
+    /// How many genes a donor's reads are shared out among is told from the
+    /// genes of the locus: a control gene read a hundred times as often in
+    /// one donor does not make strays of that donor's own genes.
+    #[test]
+    fn a_control_gene_does_not_change_who_has_a_gene() {
+        let mut rows: Vec<(String, &str, i64)> = Vec::new();
+        let donors = [("D1", 10), ("D2", 20), ("D3", 30), ("D4", 40), ("D5", 50)];
+        for (donor, reads) in donors {
+            let control = if donor == "D5" { 100 * reads } else { reads };
+            for (name, reads) in [("GA*01", reads), ("GB*01", reads), ("CTRL*01", control)] {
+                rows.push((donor.to_string(), name, reads));
+            }
+        }
+        let frame = plate_in(&rows, Some("G"));
+        assert_eq!(
+            floats(&frame, "cross_case_median_gene_count")[..3],
+            [Some(30.0), Some(30.0), Some(30.0)]
+        );
+        // A donor without a read of the locus: how many genes share its
+        // reads is not known, and nothing is infinite.
+        rows.push(("D6".to_string(), "CTRL*01", 30));
+        let frame = plate_in(&rows, Some("G"));
+        assert_eq!(floats(&frame, "gene_share_of_case")[15], None);
+        assert_eq!(floats(&frame, "gene_to_cross_case_median_ratio")[15], None);
+        let once = vec![true; rows.len()];
+        let none = vec![None; rows.len()];
+        let genes = genes_shared_by(&frame, &["case"], &once, &none).unwrap();
+        assert_eq!(genes, none);
     }
 
     /// A donor with a tenth of the reads of the others and the same

@@ -52,6 +52,14 @@ const FLANK_COLUMNS: [&str; 6] = [
 ];
 
 /// What `discover dgenes` works with unless told otherwise.
+///
+/// The numbers of reads, the ratios and the doubt were chosen and not
+/// derived. On two made-up plates, with a third of the human D genes left
+/// out of the database at a time, all of them are found again and nothing
+/// else is reported, and 3 to 40 reads or a ratio of 0.05 to 0.6 to learn
+/// from and a doubt of 0.1 to 0.7 change nothing. `MIN_COUNT` and
+/// `MIN_RATIO` decide in how many donors a gene is found
+/// (docs/commands.md).
 pub mod usual {
     pub const TRAIN_MIN_COUNT: i64 = 10;
     pub const TRAIN_MIN_RATIO: f64 = 0.2;

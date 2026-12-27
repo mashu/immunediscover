@@ -546,3 +546,37 @@ fn new_sequences_that_are_not_carried_like_alleles_are_named_when_they_are_writt
     // Not asked for new sequences, nothing is said of them.
     assert!(!said(&[]).contains(sign));
 }
+
+/// An allele that a single donor has is left out by `--min-cases 2`, and
+/// that donor will look homozygous. The command says so where the file is to
+/// be added to a database, and only when something is left out.
+#[test]
+fn what_leaving_out_the_allele_of_one_donor_means_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = dir.path();
+    write(at, "db.fasta", ">G1*01\nACGTACGT\n");
+    write(
+        at,
+        "novel.tsv",
+        "case\tallele_name\tsequence\nD1\tG1*02\tACGTACGG\nD2\tG1*02\tACGTACGG\nD2\tG1*03\tACGTACGC\n",
+    );
+    let said = |options: &[&str]| {
+        let command = ["table", "to-fasta", "novel.tsv", "novel.fasta"];
+        quiet(at, &[&command[..], options].concat())
+    };
+    let left_out = "analyze genotype` calls it homozygous, with `copies` near 1";
+    let of_two = said(&["--not-in", "db.fasta", "--min-cases", "2"]);
+    assert!(
+        of_two.contains("1 of 2 sequences were found in at least 2 donors")
+            && of_two.contains(left_out),
+        "{of_two}"
+    );
+    assert!(!said(&["--min-cases", "2"]).contains(left_out));
+    assert!(!said(&["--not-in", "db.fasta"]).contains(left_out));
+    write(
+        at,
+        "novel.tsv",
+        "case\tallele_name\tsequence\nD1\tG1*02\tACGTACGG\nD2\tG1*02\tACGTACGG\n",
+    );
+    assert!(!said(&["--not-in", "db.fasta", "--min-cases", "2"]).contains(left_out));
+}

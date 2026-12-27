@@ -491,6 +491,38 @@ when reads show fewer than 20 bases beside it, both sides together and
 indices included. Set it lower for V genes shorter than that, as other
 species can have them.
 
+**How much hangs on them.** Each number was moved well away from its
+preset, on made-up plates of 48 donors with 1,500 reads each, for V genes
+(IGHV, IGKV, TRAV, TRGV), D genes (IGHD, TRBD, TRDD) and J genes (IGHJ,
+TRBJ, TRAJ). What counts is the result of the whole way to the genotypes,
+with new alleles that two donors or more have:
+
+| Option | Tried | What changed |
+|---|---|---|
+| `--min-ratio` | V 0.01 to 0.15; D and J 0.05 and 0.35 | Nothing for V. At 0.35, 2 of 29 new IGHJ alleles and 2 of 19 new TRDD alleles were lost |
+| `--min-length` | V 230 and 295 | Nothing |
+| `--min-flank-identity` | 0.4 and 0.75 | Nothing |
+| `--min-relative-length` | 0.3 and 0.8 | Nothing |
+| `--max-distance` | V 7 and 28; D 4 and 20; J 5 and 20 | Nothing |
+| `--min-count` | V and D 3 and 10 | At 10, a few genotypes more were undecided |
+
+So on a plate that worked, no preset stands on an edge. On one that did not
+(24 donors, 40 molecules of a gene to begin with, twice the copying errors,
+one read in 20 a chimera, alleles copied very unequally) `--min-ratio` of
+the V genes decides how many false alleles two donors or more seem to
+share, and no true one was lost at any of these values:
+
+| `--min-ratio` | 0.01 | 0.035 (`-g V`) | 0.05 | 0.1 | 0.2 |
+|---|---|---|---|---|---|
+| False new alleles: IGHV, two plates | 22, 6 | 4, 1 | 1, 1 | 0, 0 | 0, 0 |
+| False new alleles: TRAV, two plates | 29, 19 | 5, 2 | 2, 1 | 0, 1 | 0, 0 |
+
+The preset is lower than these plates call for. It was set to find alleles
+known to be in real donors, and a made-up plate is no proof against that:
+primers that hardly fit an allele can make it fainter than it is on any of
+these. Where chimeras or copying errors are many, give `--min-ratio 0.1`,
+and look at the evidence columns either way.
+
 D genes are short, so they need longer surroundings. These values apply
 with the built-in aligner and with BLAST alike.
 
